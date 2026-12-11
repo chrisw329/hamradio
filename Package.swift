@@ -6,10 +6,14 @@ let package = Package(
     platforms: [.macOS(.v26)],
     products: [
         .library(name: "RadioDSP", targets: ["RadioDSP"]),
+        .executable(name: "radiodsp-cli", targets: ["radiodsp-cli"]),
     ],
     targets: [
         .target(name: "RadioDSP"),
         .testTarget(name: "RadioDSPTests", dependencies: ["RadioDSP"]),
+        .target(name: "RadioEngine", dependencies: ["RadioDSP"]),
+        .executableTarget(name: "radiodsp-cli", dependencies: ["RadioEngine", "RadioDSP"]),
+        .testTarget(name: "RadioEngineTests", dependencies: ["RadioEngine", "RadioDSP"]),
     ],
     cLanguageStandard: .c11
 )
