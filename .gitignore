@@ -1,0 +1,14 @@
+# macOS
+.DS_Store
+
+# Swift / Xcode
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj/
+xcuserdata/
+
+# Spike and recordings (large, local only)
+Spike/build/
+Spike/out/
+Fixtures/raw/
