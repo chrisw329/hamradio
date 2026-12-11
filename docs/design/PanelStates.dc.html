@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panel in every state</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066CC}a:hover{color:#004C99}
+</style>
+</helmet>
+<div style="width: 1120px; height: 1000px; box-sizing: border-box; padding: 48px 56px; background: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; color: #1D1D1F; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h1 style="margin: 0; font-size: 30px; font-weight: 700; letter-spacing: -0.4px">The panel in every state</h1>
+<p style="margin: 0; font-size: 15px; color: #6E6E73; line-height: 1.45; max-width: 860px">Top of the panel only; the filter controls below stay as in the monitoring panel and remain editable. Each state has a marker shape, a plain sentence and, where the person can act, one button.</p>
+</div>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+<sc-for list="{{ cards }}" as="c" hint-placeholder-count="8">
+<div style="background: #F6F6F8; border: 1px solid #D1D3D9; border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 10px; min-height: 330px; box-sizing: border-box">
+<div style="font-size: 11px; font-weight: 600; color: #6E6E73; text-transform: uppercase; letter-spacing: 0.4px">{{ c.tag }}</div>
+<div style="display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 15px; font-weight: 700">Radio Monitor</span>
+<span style="{{ c.switchStyle }}" aria-hidden="true"><span style="width: 18px; height: 18px; border-radius: 9px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.25)"></span></span>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 13px">
+<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+<rect x="2" y="2" width="8" height="8" rx="1" fill="#8E8E93" opacity="{{ c.mSquare }}"></rect>
+<circle cx="6" cy="6" r="4" fill="none" stroke="#48484A" stroke-width="1.6" stroke-dasharray="2 1.6" opacity="{{ c.mRing }}"></circle>
+<circle cx="6" cy="6" r="4.5" fill="#1F7A3D" opacity="{{ c.mDot }}"></circle>
+<path d="M6 0.8 L11.4 10.8 H0.6 Z" fill="#B25000" opacity="{{ c.mTri }}"></path>
+</svg>
+<span style="font-weight: 600">{{ c.word }}</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px" aria-hidden="true">
+<div style="height: 6px; border-radius: 3px; background: #E2E3E8; overflow: hidden"><div style="{{ c.inFill }}"></div></div>
+<div style="height: 6px; border-radius: 3px; background: #E2E3E8; overflow: hidden"><div style="{{ c.outFill }}"></div></div>
+</div>
+<p style="margin: 0; font-size: 13px; line-height: 1.45; color: #3A3A3C; flex: 1">{{ c.msg }}</p>
+<sc-if value="{{ c.hasAction }}" hint-placeholder-val="{{ true }}">
+<button type="button" style="font: inherit; font-size: 13px; font-weight: 600; min-height: 34px; border-radius: 7px; border: 1px solid #0066CC; background: #0066CC; color: #FFFFFF; cursor: pointer">{{ c.action }}</button>
+</sc-if>
+<div style="font-size: 11px; color: #6E6E73">Icon: {{ c.icon }}</div>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1120,"height":1000}}'>
+const ON = 'width: 38px; height: 22px; border-radius: 11px; padding: 2px; box-sizing: border-box; display: flex; align-items: center; justify-content: flex-end; background: #0066CC';
+const OFF = 'width: 38px; height: 22px; border-radius: 11px; padding: 2px; box-sizing: border-box; display: flex; align-items: center; justify-content: flex-start; background: #C7C8CE';
+const bar = (v) => 'height: 100%; width: ' + v + '%; background: #1F7A3D';
+function card(o) {
+  return Object.assign({ mSquare: 0, mRing: 0, mDot: 0, mTri: 0, hasAction: false, action: '', inFill: bar(0), outFill: bar(0), switchStyle: ON }, o);
+}
+class Component extends DCLogic {
+  renderVals() {
+    return {
+      cards: [
+        card({ tag: 'Off', word: 'Off', mSquare: 1, switchStyle: OFF, msg: 'Not monitoring. Turn the switch on to hear the radio. Nothing starts by itself unless you choose that in Settings.', icon: 'Off' }),
+        card({ tag: 'Starting', word: 'Starting…', mRing: 1, msg: 'Opening USB PnP Sound Device and loading the noise-reduction model. Usually under a second.', icon: 'Starting' }),
+        card({ tag: 'Monitoring', word: 'Monitoring · NNR Standard · 78 ms', mDot: 1, inFill: bar(62), outFill: bar(48), msg: 'Audio is flowing from the radio to External Headphones.', icon: 'Monitoring, NR on' }),
+        card({ tag: 'Waiting for radio interface', word: 'Waiting for radio interface', mTri: 1, msg: 'USB PnP Sound Device isn’t connected. Plug in the Digirig and monitoring resumes on its own.', icon: 'Needs attention' }),
+        card({ tag: 'Reconnecting', word: 'Reconnecting · try 3', mTri: 1, msg: 'The radio interface stopped sending audio. Trying again in 8 s. Check the USB cable if this keeps happening.', hasAction: true, action: 'Try now', icon: 'Needs attention' }),
+        card({ tag: 'Output not available', word: 'Output not available', mTri: 1, inFill: bar(55), msg: 'External Headphones isn’t connected. Radio Monitor won’t switch to another output by itself.', hasAction: true, action: 'Choose output…', icon: 'Needs attention' }),
+        card({ tag: 'Permission needed', word: 'Permission needed', mTri: 1, switchStyle: OFF, msg: 'macOS hasn’t allowed Radio Monitor to use audio input, so it can’t hear the radio interface.', hasAction: true, action: 'Open System Settings', icon: 'Needs attention' }),
+        card({ tag: 'Problem', word: 'Noise reduction unavailable', mTri: 1, inFill: bar(60), outFill: bar(58), msg: 'The noise-reduction model failed to load. Audio is still playing with noise reduction off.', hasAction: true, action: 'Show details', icon: 'Needs attention' })
+      ]
+    };
+  }
+}
+</script>
+</body>
+</html>

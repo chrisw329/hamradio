@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>App icon</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066CC}a:hover{color:#004C99}
+</style>
+</helmet>
+<div style="width: 640px; height: 480px; box-sizing: border-box; padding: 40px 48px; background: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; color: #1D1D1F; display: flex; flex-direction: column; gap: 20px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<h1 style="margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.3px">App icon</h1>
+<p style="margin: 0; font-size: 14px; color: #6E6E73; line-height: 1.45">The same antenna, with a clean wave beneath it for filtered audio. Navy tile, white mark.</p>
+</div>
+<div style="display: flex; align-items: flex-end; gap: 24px">
+<sc-for list="{{ sizes }}" as="z" hint-placeholder-count="4">
+<div style="display: flex; flex-direction: column; align-items: center; gap: 8px">
+<svg width="{{ z.px }}" height="{{ z.px }}" viewBox="0 0 100 100" role="img" aria-label="{{ z.label }}">
+<rect x="4" y="4" width="92" height="92" rx="21" fill="#0B3A66"></rect>
+<rect x="4.5" y="4.5" width="91" height="91" rx="20.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.12"></rect>
+<g fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round">
+<path d="M50 44 V70"></path>
+<path d="M38 30 Q31 41 38 52 M62 30 Q69 41 62 52"></path>
+<path d="M28 21 Q16 41 28 61 M72 21 Q84 41 72 61"></path>
+<path d="M24 80 Q31 73 38 80 T52 80 T66 80 T80 80" stroke="#7FC4FF" stroke-width="3.5"></path>
+</g>
+<circle cx="50" cy="41" r="5" fill="#FFFFFF"></circle>
+</svg>
+<span style="font-size: 12px; color: #6E6E73">{{ z.label }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":640,"height":480}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { sizes: [ { px: 224, label: 'Large' }, { px: 128, label: '128 pt' }, { px: 64, label: '64 pt' }, { px: 32, label: '32 pt' } ] };
+  }
+}
+</script>
+</body>
+</html>

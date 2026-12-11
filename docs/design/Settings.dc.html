@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Radio Monitor settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066CC}a:hover{color:#004C99}
+input,select{accent-color:#0066CC}
+</style>
+</helmet>
+<div style="width: 760px; height: 580px; box-sizing: border-box; padding: 20px; background: #D9DCE3; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; color: #1D1D1F">
+<div style="height: 100%; background: #F6F6F8; border: 1px solid #C9CCD3; border-radius: 12px; box-shadow: 0 16px 40px rgba(0,0,0,0.2); overflow: hidden; display: flex; flex-direction: column">
+<div style="padding: 10px 14px 0; display: flex; flex-direction: column; gap: 6px; background: #ECEDF1; border-bottom: 1px solid #D1D3D9">
+<div style="display: flex; align-items: center; gap: 8px">
+<span style="width: 12px; height: 12px; border-radius: 6px; background: #EC6A5E" aria-hidden="true"></span>
+<span style="width: 12px; height: 12px; border-radius: 6px; background: #F4BF4F" aria-hidden="true"></span>
+<span style="width: 12px; height: 12px; border-radius: 6px; background: #61C554" aria-hidden="true"></span>
+<h1 style="margin: 0 0 0 auto; margin-right: auto; font-size: 13px; font-weight: 600; transform: translateX(-26px)">{{ title }}</h1>
+</div>
+<div style="display: flex; justify-content: center; gap: 4px" role="tablist" aria-label="Settings sections">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="5">
+<button type="button" role="tab" aria-selected="{{ t.selected }}" onClick="{{ t.pick }}" style="{{ t.style }}">{{ t.name }}</button>
+</sc-for>
+</div>
+</div>
+<div style="flex: 1; padding: 22px 40px; display: flex; flex-direction: column; gap: 16px; overflow: auto">
+<sc-if value="{{ isDevices }}" hint-placeholder-val="{{ true }}">
+<div style="display: grid; grid-template-columns: 140px 1fr; gap: 14px 16px; align-items: center">
+<label for="in" style="font-size: 13px; text-align: right">Radio input</label>
+<select id="in" style="font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid #C9CCD3; border-radius: 6px; background: #FFFFFF; max-width: 360px"><option>USB PnP Sound Device (C-Media)</option></select>
+<span style="font-size: 13px; text-align: right; align-self: start; padding-top: 2px">Output</span>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px"><input type="radio" name="o" checked> Follow the Mac's sound output</label>
+<label style="display: flex; gap: 8px; align-items: center; font-size: 13px"><input type="radio" name="o"> Always use
+<select style="font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid #C9CCD3; border-radius: 6px; background: #FFFFFF"><option>External Headphones</option><option>Mac mini Speakers</option><option>LG HDR WFHD</option></select></label>
+<p style="margin: 0; font-size: 12px; color: #6E6E73; line-height: 1.45; max-width: 420px">The radio interface is never offered as an output: its outputs carry the radio's transmit audio. If the chosen output disappears, monitoring waits and says so.</p>
+</div>
+<span style="font-size: 13px; text-align: right">Sample rate</span>
+<span style="font-size: 13px; color: #48484A">48 kHz (set automatically)</span>
+</div>
+</sc-if>
+<sc-if value="{{ isProfiles }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 20px; height: 100%">
+<div style="width: 220px; background: #FFFFFF; border: 1px solid #D1D3D9; border-radius: 8px; overflow: hidden" role="listbox" aria-label="Profiles">
+<sc-for list="{{ profiles }}" as="p" hint-placeholder-count="5">
+<div style="{{ p.style }}" role="option" aria-selected="{{ p.selected }}"><span>{{ p.name }}</span><span style="{{ p.kindStyle }}">{{ p.kind }}</span></div>
+</sc-for>
+</div>
+<div style="flex: 1; display: flex; flex-direction: column; gap: 10px; font-size: 13px">
+<div style="font-weight: 600">Voice</div>
+<div style="color: #48484A; line-height: 1.6">Band-pass 300 – 2700 Hz<br>Noise reduction on, strength 38<br>Notch off · Crash limiter on</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px">
+<button type="button" style="font: inherit; font-size: 13px; min-height: 30px; padding: 0 12px; border: 1px solid #C9CCD3; border-radius: 6px; background: #FFFFFF">Save current as new…</button>
+<button type="button" style="font: inherit; font-size: 13px; min-height: 30px; padding: 0 12px; border: 1px solid #C9CCD3; border-radius: 6px; background: #FFFFFF">Rename</button>
+<button type="button" style="font: inherit; font-size: 13px; min-height: 30px; padding: 0 12px; border: 1px solid #C9CCD3; border-radius: 6px; background: #FFFFFF">Delete</button>
+<button type="button" style="font: inherit; font-size: 13px; min-height: 30px; padding: 0 12px; border: 1px solid #C9CCD3; border-radius: 6px; background: #FFFFFF">Reset to defaults</button>
+</div>
+<p style="margin: 0; font-size: 12px; color: #6E6E73">Built-in profiles can be changed and reset, not deleted.</p>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ isNr }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 14px; font-size: 13px">
+<fieldset style="border: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px">
+<legend style="font-weight: 600; margin-bottom: 6px">Model</legend>
+<label style="display: flex; gap: 8px; align-items: baseline"><input type="radio" name="m" checked> <span>Standard <span style="color: #6E6E73">— about 12% of one core on this Mac. Recommended.</span></span></label>
+<label style="display: flex; gap: 8px; align-items: baseline"><input type="radio" name="m"> <span>Premium <span style="color: #6E6E73">— about 23% of one core. Better on very weak signals; reported choppy elsewhere.</span></span></label>
+</fieldset>
+<p style="margin: 0; color: #48484A; line-height: 1.45; max-width: 560px">WDSP neural noise reduction, trained on off-air HF noise. Voice only: it treats a steady carrier as noise, so it is off in CW and Raw. Works best with the G90's AGC set well above the noise floor.</p>
+<details style="background: #FFFFFF; border: 1px solid #D1D3D9; border-radius: 8px; padding: 10px 12px">
+<summary style="cursor: pointer; font-weight: 600">Advanced</summary>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 16px; margin-top: 10px; color: #48484A">
+<span>Alpha 1.0</span><span>Knee 10 dB</span><span>Tau 2.0 s</span><span>Max gain 12 dB</span><span>Attack 0 ms</span><span>Release 0 ms</span>
+</div>
+</details>
+</div>
+</sc-if>
+<sc-if value="{{ isGeneral }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 12px; font-size: 13px">
+<label style="display: flex; gap: 8px; align-items: center"><input type="checkbox"> Open Radio Monitor at login</label>
+<label style="display: flex; gap: 8px; align-items: center"><input type="checkbox"> Start monitoring when the app opens</label>
+<p style="margin: 0; font-size: 12px; color: #6E6E73">Both are off by default, so audio never starts on its own.</p>
+</div>
+</sc-if>
+<sc-if value="{{ isAbout }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 8px; font-size: 13px; line-height: 1.5">
+<div style="font-size: 17px; font-weight: 700">Radio Monitor</div>
+<div style="color: #6E6E73">Version [VERSION]</div>
+<div>Neural noise reduction from WDSP by Warren Pratt, NR0V (GPL-2.0-or-later), with the macOS port from AetherSDR.</div>
+<div>Radio Monitor is free software under the GNU General Public License v3 or later.</div>
+</div>
+</sc-if>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":760,"height":580}}'>
+const TABS = ['Devices', 'Profiles', 'Noise reduction', 'General', 'About'];
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = { tab: 'Devices' }; }
+  renderVals() {
+    const t = this.state.tab;
+    const profs = [['Voice', 'built-in'], ['CW', 'built-in'], ['AM', 'built-in'], ['Raw', 'built-in']];
+    return {
+      title: t,
+      tabs: TABS.map((name) => ({
+        name, selected: name === t, pick: () => this.setState({ tab: name }),
+        style: 'font: inherit; font-size: 12px; min-height: 32px; padding: 0 12px; border: none; border-bottom: 2px solid ' + (name === t ? '#0066CC' : 'transparent') + '; background: transparent; cursor: pointer; color: ' + (name === t ? '#1D1D1F' : '#48484A') + '; font-weight: ' + (name === t ? '600' : '400')
+      })),
+      isDevices: t === 'Devices', isProfiles: t === 'Profiles', isNr: t === 'Noise reduction', isGeneral: t === 'General', isAbout: t === 'About',
+      profiles: profs.map(([name, kind], i) => ({
+        name, kind, selected: i === 0,
+        kindStyle: 'font-size: 11px; color: ' + (i === 0 ? '#FFFFFF' : '#6E6E73'),
+        style: 'display: flex; justify-content: space-between; align-items: center; padding: 9px 12px; font-size: 13px; border-bottom: 1px solid #EEEFF2; ' + (i === 0 ? 'background: #0066CC; color: #FFFFFF' : '')
+      }))
+    };
+  }
+}
+</script>
+</body>
+</html>

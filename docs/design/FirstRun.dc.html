@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>First run</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066CC}a:hover{color:#004C99}
+</style>
+</helmet>
+<div style="width: 880px; height: 520px; box-sizing: border-box; padding: 40px 48px; background: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; color: #1D1D1F; display: flex; flex-direction: column; gap: 22px">
+<h1 style="margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -0.3px">First run</h1>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px">
+<div style="display: flex; flex-direction: column; gap: 10px">
+<div style="font-size: 11px; font-weight: 600; color: #6E6E73; text-transform: uppercase; letter-spacing: 0.4px">1 · Before macOS asks</div>
+<div style="background: #F6F6F8; border: 1px solid #D1D3D9; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+<svg width="36" height="36" viewBox="0 0 18 18" fill="none" stroke="#1D1D1F" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M9 9 V16 M6.2 16 H11.8"></path><circle cx="9" cy="7.2" r="1.5" fill="#1D1D1F"></circle><path d="M5.6 4.6 Q4.1 7.2 5.6 9.8 M12.4 4.6 Q13.9 7.2 12.4 9.8 M3.4 2.6 Q0.9 7.2 3.4 11.8 M14.6 2.6 Q17.1 7.2 14.6 11.8"></path></svg>
+<div style="font-size: 17px; font-weight: 700">Let Radio Monitor hear your radio</div>
+<p style="margin: 0; font-size: 13px; line-height: 1.5; color: #3A3A3C">Your radio's audio arrives through the Digirig as a sound input, so macOS will ask to allow "microphone" access. Radio Monitor only listens to the radio interface you choose and plays it on this Mac. Nothing is recorded or sent anywhere.</p>
+<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px">
+<button type="button" style="font: inherit; font-size: 13px; min-height: 32px; padding: 0 14px; border: 1px solid #C9CCD3; border-radius: 7px; background: #FFFFFF">Not now</button>
+<button type="button" style="font: inherit; font-size: 13px; font-weight: 600; min-height: 32px; padding: 0 14px; border: 1px solid #0066CC; border-radius: 7px; background: #0066CC; color: #FFFFFF">Continue</button>
+</div>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 10px">
+<div style="font-size: 11px; font-weight: 600; color: #6E6E73; text-transform: uppercase; letter-spacing: 0.4px">2 · No radio interface found</div>
+<div style="background: #F6F6F8; border: 1px solid #D1D3D9; border-radius: 12px; padding: 20px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 0.8 L11.4 10.8 H0.6 Z" fill="#B25000"></path></svg>Waiting for radio interface</div>
+<p style="margin: 0; font-size: 13px; line-height: 1.5; color: #3A3A3C">Radio Monitor is looking for <b>USB PnP Sound Device</b>, the Digirig's sound card. Plug the Digirig into this Mac and turn the radio on; monitoring starts as soon as it appears.</p>
+<label for="pick" style="font-size: 12px; color: #48484A">Using a different interface?</label>
+<select id="pick" style="font: inherit; font-size: 13px; padding: 6px 8px; border: 1px solid #C9CCD3; border-radius: 6px; background: #FFFFFF"><option>Choose an input…</option><option>Shure MVX2U GEN 2</option></select>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":520}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

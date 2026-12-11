@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Radio Monitor panel</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:#0066CC}a:hover{color:#004C99}
+input[type=range]{accent-color:#0066CC}
+</style>
+</helmet>
+<div style="width: 380px; height: 720px; box-sizing: border-box; padding: 10px; background: #D9DCE3; font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', Inter, system-ui, sans-serif; color: #1D1D1F">
+<div style="background: #F6F6F8; border: 1px solid #C9CCD3; border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.18); overflow: hidden; display: flex; flex-direction: column">
+<div style="padding: 14px 16px 12px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<h1 style="margin: 0; font-size: 15px; font-weight: 700">Radio Monitor</h1>
+<button type="button" onClick="{{ toggleOn }}" aria-pressed="{{ on }}" aria-label="Monitoring" style="{{ onSwitch }}"><span style="{{ onKnob }}"></span></button>
+</div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 13px">
+<span style="{{ statusDot }}" aria-hidden="true"></span>
+<span style="font-weight: 600">{{ statusWord }}</span>
+<span style="color: #6E6E73">{{ statusDetail }}</span>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+<sc-for list="{{ meters }}" as="m" hint-placeholder-count="2">
+<div style="display: flex; align-items: center; gap: 6px">
+<span style="font-size: 11px; color: #6E6E73; width: 24px">{{ m.label }}</span>
+<div style="flex: 1; height: 6px; border-radius: 3px; background: #E2E3E8; overflow: hidden" role="meter" aria-label="{{ m.aria }}" aria-valuenow="{{ m.value }}" aria-valuemin="0" aria-valuemax="100">
+<div style="{{ m.fill }}"></div>
+</div>
+</div>
+</sc-for>
+</div>
+</div>
+<div style="height: 1px; background: #E2E3E8"></div>
+<div style="padding: 12px 16px; display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; flex-direction: column; gap: 6px">
+<span style="font-size: 11px; font-weight: 600; color: #6E6E73; text-transform: uppercase; letter-spacing: 0.4px">Profile</span>
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; background: #E6E7EC; padding: 3px; border-radius: 8px" role="radiogroup" aria-label="Profile">
+<sc-for list="{{ profiles }}" as="p" hint-placeholder-count="4">
+<button type="button" role="radio" aria-checked="{{ p.selected }}" onClick="{{ p.pick }}" style="{{ p.style }}">{{ p.name }}</button>
+</sc-for>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<div style="display: flex; flex-direction: column; gap: 2px">
+<span style="font-size: 13px; font-weight: 600">Noise reduction</span>
+<span style="font-size: 12px; color: #6E6E73">{{ nrSub }}</span>
+</div>
+<button type="button" onClick="{{ toggleNr }}" aria-pressed="{{ nrPressed }}" aria-label="Noise reduction" disabled="{{ nrDisabled }}" style="{{ nrSwitch }}"><span style="{{ nrKnob }}"></span></button>
+</div>
+<div style="{{ strengthRow }}">
+<label for="strength" style="font-size: 12px; color: #48484A; width: 58px">Strength</label>
+<div style="flex: 1; position: relative; display: flex; align-items: center">
+<input id="strength" type="range" min="0" max="100" value="{{ strength }}" onInput="{{ setStrength }}" disabled="{{ nrControlsOff }}" style="width: 100%; margin: 0">
+<span style="position: absolute; left: 37%; top: 16px; width: 1px; height: 5px; background: #8E8E93" aria-hidden="true"></span>
+</div>
+<span style="font-size: 12px; font-variant-numeric: tabular-nums; width: 24px; text-align: right">{{ strength }}</span>
+</div>
+</div>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="display: flex; align-items: center; justify-content: space-between">
+<span style="font-size: 13px; font-weight: 600">Band-pass</span>
+<span style="font-size: 12px; color: #6E6E73">{{ bandText }}</span>
+</div>
+<div style="position: relative; height: 22px" aria-hidden="true">
+<div style="position: absolute; left: 0; right: 0; top: 9px; height: 4px; border-radius: 2px; background: #E2E3E8"></div>
+<div style="{{ bandFill }}"></div>
+<div style="{{ bandLowKnob }}"></div>
+<div style="{{ bandHighKnob }}"></div>
+</div>
+<div style="display: flex; justify-content: space-between; font-size: 11px; color: #6E6E73"><span>100 Hz</span><span>4 kHz</span></div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+<div style="display: flex; align-items: center; justify-content: space-between; background: #FFFFFF; border: 1px solid #E2E3E8; border-radius: 8px; padding: 8px 10px">
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 600">Notch</span><span style="font-size: 12px; color: #6E6E73">{{ notchText }}</span></div>
+<button type="button" onClick="{{ toggleNotch }}" aria-pressed="{{ notchOn }}" aria-label="Notch" style="{{ notchSwitch }}"><span style="{{ notchKnob }}"></span></button>
+</div>
+<div style="display: flex; align-items: center; justify-content: space-between; background: #FFFFFF; border: 1px solid #E2E3E8; border-radius: 8px; padding: 8px 10px">
+<div style="display: flex; flex-direction: column; gap: 2px"><span style="font-size: 13px; font-weight: 600">Crash limiter</span><span style="font-size: 12px; color: #6E6E73">Static crashes</span></div>
+<button type="button" onClick="{{ toggleCrash }}" aria-pressed="{{ crashOn }}" aria-label="Crash limiter" style="{{ crashSwitch }}"><span style="{{ crashKnob }}"></span></button>
+</div>
+</div>
+<button type="button" onMouseDown="{{ holdStart }}" onMouseUp="{{ holdEnd }}" onMouseLeave="{{ holdEnd }}" onTouchStart="{{ holdStart }}" onTouchEnd="{{ holdEnd }}" aria-pressed="{{ comparing }}" style="{{ compareStyle }}">{{ compareLabel }}</button>
+</div>
+<div style="height: 1px; background: #E2E3E8"></div>
+<div style="padding: 12px 16px 14px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; align-items: center; gap: 10px">
+<label for="vol" style="font-size: 12px; color: #48484A; width: 58px">Volume</label>
+<input id="vol" type="range" min="0" max="100" value="{{ volume }}" onInput="{{ setVolume }}" style="flex: 1; margin: 0">
+</div>
+<div style="display: flex; align-items: center; gap: 10px">
+<label for="out" style="font-size: 12px; color: #48484A; width: 58px">Output</label>
+<select id="out" style="flex: 1; font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid #C9CCD3; border-radius: 6px; background: #FFFFFF; color: #1D1D1F">
+<option>Follow the Mac's sound output</option>
+<option>External Headphones</option>
+<option>Mac mini Speakers</option>
+<option>LG HDR WFHD</option>
+</select>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; padding-top: 2px">
+<a href="Settings.dc.html" style="font-size: 13px; text-decoration: none">Settings…</a>
+<a href="#" style="font-size: 13px; text-decoration: none; color: #48484A">Quit</a>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":380,"height":720}}'>
+const BLUE = '#0066CC';
+const PROFILES = {
+  Voice: { low: 300, high: 2700, nr: true, nrOk: true, band: true },
+  CW: { low: 500, high: 900, nr: false, nrOk: false, band: true },
+  AM: { low: 150, high: 3500, nr: false, nrOk: true, band: true },
+  Raw: { low: 100, high: 4000, nr: false, nrOk: false, band: false }
+};
+function sw(on, disabled) {
+  return {
+    track: 'width: 38px; height: 22px; border-radius: 11px; border: none; padding: 2px; cursor: pointer; display: flex; align-items: center; justify-content: ' + (on ? 'flex-end' : 'flex-start') + '; background: ' + (disabled ? '#E2E3E8' : (on ? BLUE : '#C7C8CE')) + '; opacity: ' + (disabled ? '0.6' : '1'),
+    knob: 'width: 18px; height: 18px; border-radius: 9px; background: #FFFFFF; box-shadow: 0 1px 2px rgba(0,0,0,0.25)'
+  };
+}
+class Component extends DCLogic {
+  constructor(props) {
+    super(props);
+    this.state = { on: true, profile: 'Voice', nr: true, strength: 38, notch: false, crash: true, comparing: false, volume: 70 };
+  }
+  pickProfile(name) {
+    const p = PROFILES[name];
+    this.setState({ profile: name, nr: p.nr, crash: name !== 'Raw', notch: false });
+  }
+  renderVals() {
+    const s = this.state;
+    const p = PROFILES[s.profile];
+    const nrActive = s.on && p.nrOk && s.nr;
+    const pos = (hz) => Math.round(((hz - 100) / 3900) * 100);
+    const onS = sw(s.on, false), nrS = sw(p.nrOk && s.nr, !p.nrOk), noS = sw(s.notch, false), crS = sw(s.crash, false);
+    let word = 'Off', detail = 'Turn on to hear the radio', dot = '#8E8E93';
+    if (s.on && s.comparing) { word = 'Comparing'; detail = 'unfiltered audio while held'; dot = '#B25000'; }
+    else if (s.on) { word = 'Monitoring'; detail = (nrActive ? 'NNR Standard' : 'noise reduction off') + ' · ' + (nrActive ? '78 ms' : '24 ms'); dot = '#1F7A3D'; }
+    const level = (v) => 'height: 100%; width: ' + (s.on ? v : 0) + '%; background: linear-gradient(90deg, #1F7A3D 0%, #1F7A3D 70%, #B25000 90%)';
+    return {
+      on: s.on,
+      toggleOn: () => this.setState({ on: !s.on, comparing: false }),
+      onSwitch: onS.track, onKnob: onS.knob,
+      statusWord: word, statusDetail: detail,
+      statusDot: 'width: 8px; height: 8px; border-radius: ' + (s.on ? '4px' : '1px') + '; background: ' + dot + '; flex: none',
+      meters: [
+        { label: 'In', aria: 'Input level', value: s.on ? 62 : 0, fill: level(62) },
+        { label: 'Out', aria: 'Output level', value: s.on ? 48 : 0, fill: level(48) }
+      ],
+      profiles: Object.keys(PROFILES).map((name) => ({
+        name, selected: name === s.profile,
+        pick: () => this.pickProfile(name),
+        style: 'font: inherit; font-size: 13px; padding: 6px 0; min-height: 30px; border: none; border-radius: 6px; cursor: pointer; ' + (name === s.profile ? 'background: #FFFFFF; color: #1D1D1F; font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.15)' : 'background: transparent; color: #48484A')
+      })),
+      nrSub: p.nrOk ? (s.nr ? 'NNR Standard · voice model' : 'Off') : 'Unavailable in ' + s.profile + ' — voice only',
+      toggleNr: () => p.nrOk && this.setState({ nr: !s.nr }),
+      nrPressed: p.nrOk && s.nr, nrDisabled: !p.nrOk, nrControlsOff: !(p.nrOk && s.nr),
+      nrSwitch: nrS.track, nrKnob: nrS.knob,
+      strengthRow: 'display: flex; align-items: center; gap: 10px; opacity: ' + (p.nrOk && s.nr ? '1' : '0.45'),
+      strength: s.strength,
+      setStrength: (e) => this.setState({ strength: Number(e.target.value) }),
+      bandText: p.band ? (p.low + ' – ' + p.high + ' Hz') : 'Off in Raw',
+      bandFill: 'position: absolute; top: 9px; height: 4px; border-radius: 2px; left: ' + pos(p.low) + '%; width: ' + (pos(p.high) - pos(p.low)) + '%; background: ' + (p.band ? BLUE : '#C7C8CE'),
+      bandLowKnob: 'position: absolute; top: 2px; width: 18px; height: 18px; margin-left: -9px; border-radius: 9px; background: #FFFFFF; border: 1px solid #C9CCD3; box-shadow: 0 1px 2px rgba(0,0,0,0.2); left: ' + pos(p.low) + '%',
+      bandHighKnob: 'position: absolute; top: 2px; width: 18px; height: 18px; margin-left: -9px; border-radius: 9px; background: #FFFFFF; border: 1px solid #C9CCD3; box-shadow: 0 1px 2px rgba(0,0,0,0.2); left: ' + pos(p.high) + '%',
+      notchOn: s.notch, notchText: s.notch ? '1000 Hz' : 'Off',
+      toggleNotch: () => this.setState({ notch: !s.notch }), notchSwitch: noS.track, notchKnob: noS.knob,
+      crashOn: s.crash, toggleCrash: () => this.setState({ crash: !s.crash }), crashSwitch: crS.track, crashKnob: crS.knob,
+      comparing: s.comparing,
+      holdStart: () => s.on && this.setState({ comparing: true }),
+      holdEnd: () => this.state.comparing && this.setState({ comparing: false }),
+      compareLabel: s.comparing ? 'Hearing unfiltered audio — release to return' : 'Hold to compare',
+      compareStyle: 'font: inherit; font-size: 13px; font-weight: 600; min-height: 40px; border-radius: 8px; cursor: pointer; ' + (s.comparing ? 'background: #1D1D1F; color: #FFFFFF; border: 1px solid #1D1D1F' : 'background: #FFFFFF; color: #1D1D1F; border: 1px dashed #8E8E93'),
+      volume: s.volume, setVolume: (e) => this.setState({ volume: Number(e.target.value) })
+    };
+  }
+}
+</script>
+</body>
+</html>
