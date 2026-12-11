@@ -23,13 +23,16 @@ void rdsp_bandpass_set    (rdsp_bandpass *f, float low_hz, float high_hz);
 void rdsp_bandpass_reset  (rdsp_bandpass *f);
 void rdsp_bandpass_process(rdsp_bandpass *f, float *io, int frames);
 
-/* Crash limiter: tracks the slow RMS of its own output and clamps any sample
-   whose magnitude exceeds RMS * over_lin. It never applies gain, so samples
-   under the threshold pass bit-exact. Tracker is primed from the first block.
-   The tracked RMS is floored at 1e-4 (-80 dBFS) so digital silence cannot pin
-   the threshold at zero. */
-typedef struct { float over_lin, track_coeff, mean_sq; int primed; } rdsp_crash_limiter;
-void rdsp_crash_limiter_init   (rdsp_crash_limiter *l, float over_db, float track_seconds); /* 12 dB, 1.0 s */
+/* Crash limiter: estimates the normal level as the median of the mean
+   squares of the last RDSP_CRASH_WINDOW_BLOCKS input blocks (each process call
+   is one block, current block included; fewer while the history fills),
+   floored at 1e-4 RMS (-80 dBFS), and clamps any sample above
+   sqrt(median) * over_lin. It never applies gain, so samples under the
+   threshold pass bit-exact. A key-up or onset after silence is clipped for at
+   most about half the window; crashes shorter than that are fully clamped. */
+#define RDSP_CRASH_WINDOW_BLOCKS 16   /* 16 x 256 frames = 85 ms */
+typedef struct { float over_lin; float block_ms[RDSP_CRASH_WINDOW_BLOCKS]; int next, count; } rdsp_crash_limiter;
+void rdsp_crash_limiter_init   (rdsp_crash_limiter *l, float over_db);                       /* 12 dB */
 void rdsp_crash_limiter_process(rdsp_crash_limiter *l, float *io, int frames);
 
 /* Output limiter: gain drops instantly to hold the ceiling, then recovers to

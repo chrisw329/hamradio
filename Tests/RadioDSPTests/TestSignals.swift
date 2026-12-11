@@ -35,3 +35,20 @@ func steadyGainDb(hz: Float, _ process: (inout [Float]) -> Void) -> Float {
     process(&x)
     return rmsDb(x[24000...]) - ref
 }
+
+/// Gaussian noise at the requested RMS level (dBFS). Deterministic (Box-Muller on splitmix64).
+func gaussianNoise(rmsDb: Float, seconds: Float, seed: UInt64) -> [Float] {
+    var state = seed
+    func next() -> Double {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        z ^= z >> 31
+        return (Double(z >> 11) + 0.5) / Double(1 << 53)   // in (0, 1)
+    }
+    let rms = pow(10.0, Double(rmsDb) / 20.0)
+    return (0..<Int(seconds * 48000)).map { _ in
+        Float(rms * (-2.0 * log(next())).squareRoot() * cos(2.0 * Double.pi * next()))
+    }
+}

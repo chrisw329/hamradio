@@ -16,7 +16,7 @@ private func runBlocks(_ x: inout [Float], _ body: (UnsafeMutablePointer<Float>,
 
 private func crash(_ x: [Float]) -> [Float] {
     var l = rdsp_crash_limiter()
-    rdsp_crash_limiter_init(&l, 12, 1.0)
+    rdsp_crash_limiter_init(&l, 12)
     var y = x
     runBlocks(&y) { rdsp_crash_limiter_process(&l, $0, $1) }
     return y
@@ -32,7 +32,7 @@ private func outLimit(_ x: [Float], ceilingDb: Float) -> [Float] {
 
 @Suite struct LimiterTests {
     @Test func crashIsClamped() {
-        var x = uniformNoise(rmsDb: -30, seconds: 2, seed: 7)
+        var x = gaussianNoise(rmsDb: -30, seconds: 2, seed: 7)
         let start = 72000, end = start + 240   // 5 ms at 1.5 s
         for i in start..<end { x[i] = (i % 2 == 0) ? 1.0 : -1.0 }
         let y = crash(x)
@@ -73,5 +73,42 @@ private func outLimit(_ x: [Float], ceilingDb: Float) -> [Float] {
         for i in 0..<x.count { worst = max(worst, abs(y[i] - x[i])) }
         print("quietAudioUntouched max diff", worst)
         #expect(worst <= 1e-6)
+    }
+
+    /// Milliseconds after `step` of the last sample where out != in (0 if none).
+    private func lastAlteredMs(_ x: [Float], _ y: [Float], after step: Int) -> Double {
+        var last = -1
+        for i in step..<x.count where y[i] != x[i] { last = i }
+        return last < 0 ? 0 : Double(last - step) / 48.0
+    }
+
+    @Test func keyUpIsNotMangled() {
+        let step = 48000
+        let sineRms = Float(pow(10.0, -10.0 / 20.0))
+        let tone = sine(hz: 1000, amplitude: sineRms * Float(2.0).squareRoot(), seconds: 1)
+        let x = gaussianNoise(rmsDb: -40, seconds: 1, seed: 11) + tone
+        let y = crash(x)
+        let ms = lastAlteredMs(x, y, after: step)
+        print("keyUpIsNotMangled last altered ms after step", ms)
+        #expect(ms <= 60)
+    }
+
+    @Test func recoversAfterSilence() {
+        let step = 4800
+        let amp = Float(pow(10.0, -23.0 / 20.0)) * Float(2.0).squareRoot()
+        let x = [Float](repeating: 0, count: step) + sine(hz: 1000, amplitude: amp, seconds: 1)
+        let y = crash(x)
+        let ms = lastAlteredMs(x, y, after: step)
+        print("recoversAfterSilence last altered ms after onset", ms)
+        #expect(ms <= 60)
+    }
+
+    @Test func outLimiterReturnsToBitExact() {
+        let x = [Float(1.0)] + sine(hz: 1000, amplitude: 0.1, seconds: 3)
+        let y = outLimit(x, ceilingDb: -1)
+        var bad = 0
+        for i in 96000..<x.count where y[i] != x[i] { bad += 1 }
+        print("outLimiterReturnsToBitExact mismatches after 2 s", bad)
+        #expect(bad == 0)
     }
 }
