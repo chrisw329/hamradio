@@ -35,7 +35,10 @@ let rows: [Row] = [
     Row(state: .reconnecting(attempt: 3), event: .inputStalled, next: .reconnecting(attempt: 4), effects: [.stopInputOnly, .scheduleRetry(afterSeconds: 10)]),
     Row(state: .reconnecting(attempt: 1), event: .ioFailed(reason: "a"), next: .reconnecting(attempt: 2), effects: [.scheduleRetry(afterSeconds: 4)]),
     Row(state: .reconnecting(attempt: 5), event: .ioFailed(reason: "b"), next: .reconnecting(attempt: 6), effects: [.scheduleRetry(afterSeconds: 10)]),
-    Row(state: .reconnecting(attempt: 2), event: .inputLost, next: .waitingForInput, effects: [.cancelRetry]),
+    Row(state: .reconnecting(attempt: 2), event: .inputLost, next: .waitingForInput, effects: [.stopInputOnly, .cancelRetry]),
+    Row(state: .reconnecting(attempt: 2), event: .outputLost, next: .outputUnavailable, effects: [.stopIO, .cancelRetry]),
+    Row(state: .starting, event: .selectionChanged, next: .starting, effects: [.startIO]),
+    Row(state: .failed(reason: "x"), event: .inputAvailable, next: .starting, effects: [.startIO]),
     Row(state: .waitingForInput, event: .inputAvailable, next: .starting, effects: [.startIO]),
     Row(state: .outputUnavailable, event: .outputAvailable, next: .starting, effects: [.startIO]),
 ]

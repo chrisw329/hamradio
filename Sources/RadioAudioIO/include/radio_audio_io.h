@@ -50,8 +50,10 @@ unsigned long long raio_input_callback_count(const raio *io);
 /* Capture ring full in the input callback, capture backlog over 2048 frames
    dropped by the worker, or playback backlog over 2048 frames. */
 unsigned long long raio_capture_overruns(const raio *io);
-/* Output callbacks that found fewer frames than requested while the input
-   was running. */
+/* Output callbacks that found fewer frames than requested, counted only once
+   input audio is flowing (from the first successful input callback of a run
+   until raio_stop_input/raio_stop). Before that the output plays silence and
+   leaves the 512-frame pre-fill in place. */
 unsigned long long raio_playback_underruns(const raio *io);
 float raio_input_peak(raio *io);    /* peak since the previous call */
 float raio_output_peak(raio *io);

@@ -44,7 +44,13 @@ struct raio {
     int       worker_started;         /* control thread only */
     int       latency_frames;         /* control thread only */
     atomic_bool worker_run;
-    atomic_bool input_running;        /* gates underrun counting */
+    /* Set by the first successful input callback of a run, cleared by
+       raio_stop_input after the input unit is disposed. Until it is set the
+       output plays silence without touching the playback ring (so the
+       pre-fill is still there when input audio starts), the worker does not
+       run, and no underruns are counted. Relaxed: it orders nothing; the
+       samples themselves are published by the rings' own release/acquire. */
+    atomic_bool audio_flowing;
 
     /* Statistics: monotonic, relaxed (read only for display / the watchdog). */
     _Atomic unsigned long long in_callbacks;
@@ -107,6 +113,7 @@ static OSStatus input_callback(void *ref, AudioUnitRenderActionFlags *flags, con
     if (written < (int)frames) atomic_fetch_add_explicit(&io->overruns, 1, memory_order_relaxed);
     peak_raise(&io->in_peak, block_peak(io->in_buf, frames));
     atomic_fetch_add_explicit(&io->in_callbacks, 1, memory_order_relaxed);
+    atomic_store_explicit(&io->audio_flowing, true, memory_order_relaxed);
     return noErr;
 }
 
@@ -115,12 +122,13 @@ static OSStatus output_callback(void *ref, AudioUnitRenderActionFlags *flags, co
 {
     (void)flags; (void)ts; (void)bus;
     raio *io = ref;
+    bool flowing = atomic_load_explicit(&io->audio_flowing, memory_order_relaxed);
     bool short_read = false;
     float pk = 0.0f;
     for (UInt32 done = 0; done < frames;) {
         UInt32 n = frames - done;
         if (n > RAIO_MAX_FRAMES) n = RAIO_MAX_FRAMES;
-        int got = rdsp_ring_read(io->playback, io->out_buf, (int)n);
+        int got = flowing ? rdsp_ring_read(io->playback, io->out_buf, (int)n) : 0;
         if (got < (int)n) {
             memset(io->out_buf + got, 0, (size_t)(n - (UInt32)got) * sizeof(float));
             short_read = true;
@@ -139,7 +147,7 @@ static OSStatus output_callback(void *ref, AudioUnitRenderActionFlags *flags, co
         }
         done += n;
     }
-    if (short_read && atomic_load_explicit(&io->input_running, memory_order_relaxed))
+    if (short_read && flowing)
         atomic_fetch_add_explicit(&io->underruns, 1, memory_order_relaxed);
     peak_raise(&io->out_peak, pk);
     return noErr;
@@ -153,6 +161,10 @@ static void *worker_main(void *arg)
     float blk[RDSP_BLOCK];
     const struct timespec nap = { 0, 1000000 };   /* 1 ms */
     while (atomic_load_explicit(&io->worker_run, memory_order_acquire)) {
+        if (!atomic_load_explicit(&io->audio_flowing, memory_order_relaxed)) {
+            nanosleep(&nap, NULL);
+            continue;
+        }
         int fill = rdsp_ring_fill(io->capture);
         if (fill > RAIO_BACKLOG_MAX) {
             /* fill is a snapshot; the producer can only add, so >= RDSP_BLOCK stays. */
@@ -341,7 +353,7 @@ raio *raio_create(rdsp_ring *capture, rdsp_ring *playback, rdsp_chain *chain)
     io->playback = playback;
     io->chain = chain;
     atomic_init(&io->worker_run, false);
-    atomic_init(&io->input_running, false);
+    atomic_init(&io->audio_flowing, false);
     atomic_init(&io->in_callbacks, 0);
     atomic_init(&io->overruns, 0);
     atomic_init(&io->underruns, 0);
@@ -359,8 +371,10 @@ void raio_destroy(raio *io)
 
 void raio_stop_input(raio *io)
 {
-    atomic_store_explicit(&io->input_running, false, memory_order_relaxed);
+    /* Dispose first: once it returns no input callback can run, so nothing
+       sets the flag again after it is cleared. */
     dispose_unit(&io->in_unit);
+    atomic_store_explicit(&io->audio_flowing, false, memory_order_relaxed);
 }
 
 void raio_stop(raio *io)
@@ -391,8 +405,8 @@ int raio_start(raio *io, unsigned int input_device_id, unsigned int output_devic
     if ((st = setup_input(io, input_device_id)) != noErr) goto fail;
     if ((st = setup_output(io, output_device_id)) != noErr) goto fail;
 
-    /* Pre-fill before the output unit starts so its first callbacks do not
-       underrun. Written here, before the worker exists; pthread_create orders
+    /* Pre-fill: the output starts consuming it at the first input callback
+       (see audio_flowing), giving the worker a 512-frame cushion. Written here, before the worker exists; pthread_create orders
        it before the worker's own writes, so the ring keeps one producer. */
     static const float silence[RAIO_PREFILL];
     rdsp_ring_write(io->playback, silence, RAIO_PREFILL);
@@ -407,7 +421,6 @@ int raio_start(raio *io, unsigned int input_device_id, unsigned int output_devic
     io->worker_started = 1;
 
     if ((st = AudioOutputUnitStart(io->out_unit)) != noErr) goto fail;
-    atomic_store_explicit(&io->input_running, true, memory_order_relaxed);
     if ((st = AudioOutputUnitStart(io->in_unit)) != noErr) goto fail;
 
     io->latency_frames = device_latency(input_device_id, kAudioObjectPropertyScopeInput)

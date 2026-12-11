@@ -108,7 +108,8 @@ import RadioDSP
             if count != baseline {
                 watch = .monitoring(last: count, quiet: 0)
                 feed(.ioStarted)
-                // The reducer ignores selectionChanged while starting; catch up now.
+                // Re-check the selection now that audio flows: covers reconnecting -> running,
+                // where a selection change is not acted on and the I/O may be on the old device.
                 devicesChanged()
             } else if ticks + 1 >= Self.startTicks {
                 watch = .idle
@@ -169,16 +170,20 @@ import RadioDSP
             if inDev != nil { feed(.inputAvailable) }
         case .outputUnavailable:
             if outDev != nil { feed(.outputAvailable) }
+        case .failed:
+            // A failed start retries when the radio interface reappears (catalog events only,
+            // so this cannot loop).
+            if inDev != nil { feed(.inputAvailable) }
         case .starting, .running, .reconnecting:
             if inDev == nil {
                 feed(.inputLost)
             } else if outDev == nil {
-                feed(.outputLost)   // a no-op in reconnecting; the next retry's startIO handles it
-            } else if state == .running, let inDev, let outDev, let used = inUse,
+                feed(.outputLost)
+            } else if state == .running || state == .starting, let inDev, let outDev, let used = inUse,
                       used.input != inDev.id || used.output != outDev.id {
                 feed(.selectionChanged)
             }
-        case .off, .permissionNeeded, .failed:
+        case .off, .permissionNeeded:
             break
         }
     }
@@ -242,19 +247,7 @@ import RadioDSP
     private func startIO() {
         let devices = catalog.devices()
         guard let inDev = resolvedInput(devices) else { feed(.inputLost); return }
-        guard let outDev = resolvedOutput(devices, inputID: inDev.id) else {
-            if case .reconnecting = state {
-                // engineReduce has no (reconnecting, outputLost) row; failing the attempt keeps
-                // the retries going instead of stranding the engine with no timer.
-                io.stop()
-                watch = .idle
-                inUse = nil
-                feed(.ioFailed(reason: "Output not available"))
-            } else {
-                feed(.outputLost)
-            }
-            return
-        }
+        guard let outDev = resolvedOutput(devices, inputID: inDev.id) else { feed(.outputLost); return }
         let status = io.start(inputID: inDev.id, outputID: outDev.id)
         if status == 0 {
             inUse = (inDev.id, outDev.id)

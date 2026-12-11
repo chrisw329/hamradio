@@ -229,6 +229,61 @@ private struct Rig {
         #expect(r.engine.state == .failed(reason: "The radio interface must run at 48 kHz"))
     }
 
+    @Test func setOutputWhileRunningRestarts() async {
+        let r = Rig()
+        await r.startRunning()
+        #expect(r.io.starts.last?.output == 20)
+        r.engine.output = .device(headphonesRef)
+        #expect(r.io.starts.count == 2)
+        #expect(r.io.starts.last?.input == 10)
+        #expect(r.io.starts.last?.output == 30)
+        #expect(r.engine.state == .starting)
+    }
+
+    @Test func outputLostDuringReconnecting() async {
+        let r = Rig()
+        r.engine.output = .device(headphonesRef)
+        await r.startRunning()
+        r.engine.watchdogTick()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .reconnecting(attempt: 1))
+        r.catalog.list = [digirig, speakers]
+        r.catalog.fire()
+        #expect(r.engine.state == .outputUnavailable)
+        #expect(r.io.stopCount == 1)
+        #expect(r.engine.pendingRetry == nil)
+    }
+
+    @Test func retryFindsNoOutput() async {
+        let r = Rig()
+        r.engine.output = .device(headphonesRef)
+        await r.startRunning()
+        r.engine.watchdogTick()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .reconnecting(attempt: 1))
+        // The output vanishes without a catalog notification reaching the engine first.
+        r.catalog.list = [digirig, speakers]
+        r.engine.fireRetry()
+        #expect(r.engine.state == .outputUnavailable)
+        #expect(r.io.starts.count == 1)
+        #expect(r.io.stopCount == 1)
+    }
+
+    @Test func failedRetriesOnReplug() async {
+        let r = Rig()
+        r.io.startResult = -1
+        await r.start()
+        #expect(r.engine.state == .failed(reason: "The radio interface must run at 48 kHz"))
+        r.catalog.list = [speakers, headphones]
+        r.catalog.fire()
+        #expect(r.io.starts.count == 1)
+        r.io.startResult = 0
+        r.catalog.list = [digirig, speakers, headphones]
+        r.catalog.fire()
+        #expect(r.io.starts.count == 2)
+        #expect(r.engine.state == .starting)
+    }
+
     @Test func stopAlwaysReturnsToOff() async {
         // From running.
         let a = Rig()

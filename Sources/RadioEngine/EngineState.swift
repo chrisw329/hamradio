@@ -50,7 +50,7 @@ public func engineReduce(_ state: EngineState, _ event: EngineEvent) -> (EngineS
     case (.starting, .inputStalled), (.running, .inputStalled):
         return (.reconnecting(attempt: 1), [.stopInputOnly, .scheduleRetry(afterSeconds: retryDelay(attempt: 1))])
 
-    case (.running, .selectionChanged): return (.starting, [.startIO])
+    case (.running, .selectionChanged), (.starting, .selectionChanged): return (.starting, [.startIO])
 
     case (.reconnecting(let n), .retryTimerFired): return (.reconnecting(attempt: n), [.startIO])
     case (.reconnecting, .ioStarted): return (.running, [.cancelRetry])
@@ -58,9 +58,10 @@ public func engineReduce(_ state: EngineState, _ event: EngineEvent) -> (EngineS
         return (.reconnecting(attempt: n + 1), [.stopInputOnly, .scheduleRetry(afterSeconds: retryDelay(attempt: n + 1))])
     case (.reconnecting(let n), .ioFailed):
         return (.reconnecting(attempt: n + 1), [.scheduleRetry(afterSeconds: retryDelay(attempt: n + 1))])
-    case (.reconnecting, .inputLost): return (.waitingForInput, [.cancelRetry])
+    case (.reconnecting, .inputLost): return (.waitingForInput, [.stopInputOnly, .cancelRetry])
+    case (.reconnecting, .outputLost): return (.outputUnavailable, [.stopIO, .cancelRetry])
 
-    case (.waitingForInput, .inputAvailable): return (.starting, [.startIO])
+    case (.waitingForInput, .inputAvailable), (.failed, .inputAvailable): return (.starting, [.startIO])
     case (.outputUnavailable, .outputAvailable): return (.starting, [.startIO])
 
     default: return (state, [])
