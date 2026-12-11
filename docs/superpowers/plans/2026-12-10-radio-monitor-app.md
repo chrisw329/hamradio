@@ -456,7 +456,7 @@ Transitions (any pair not listed leaves the state unchanged with no effects):
 | `starting` | `permissionGranted` | `starting` | `startIO` |
 | `starting` | `permissionDenied` | `permissionNeeded` | none |
 | `starting` | `ioStarted` | `running` | none |
-| `starting` | `ioFailed(r)` | `failed(r)` | `stopIO` |
+| `starting`, `running` | `ioFailed(r)` | `failed(r)` | `stopIO` |
 | `starting`, `running` | `inputLost` | `waitingForInput` | `stopInputOnly` |
 | `starting`, `running` | `outputLost` | `outputUnavailable` | `stopIO` |
 | `starting`, `running` | `inputStalled` | `reconnecting(1)` | `stopInputOnly`, `scheduleRetry(2)` |

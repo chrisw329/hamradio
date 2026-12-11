@@ -41,7 +41,7 @@ public func engineReduce(_ state: EngineState, _ event: EngineEvent) -> (EngineS
     case (.starting, .permissionGranted): return (.starting, [.startIO])
     case (.starting, .permissionDenied): return (.permissionNeeded, [])
     case (.starting, .ioStarted): return (.running, [])
-    case (.starting, .ioFailed(let r)): return (.failed(reason: r), [.stopIO])
+    case (.starting, .ioFailed(let r)), (.running, .ioFailed(let r)): return (.failed(reason: r), [.stopIO])
 
     case (.starting, .inputLost), (.running, .inputLost):
         return (.waitingForInput, [.stopInputOnly])

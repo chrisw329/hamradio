@@ -54,6 +54,8 @@ struct raio {
 
     /* Statistics: monotonic, relaxed (read only for display / the watchdog). */
     _Atomic unsigned long long in_callbacks;
+    _Atomic unsigned long long out_callbacks;      /* every output render callback */
+    _Atomic unsigned long long blocks_processed;   /* every rdsp_chain_process call */
     _Atomic unsigned long long overruns;   /* input callback and worker */
     _Atomic unsigned long long underruns;
     atomic_uint in_peak, out_peak;         /* float bits; non-negative floats order like their bits */
@@ -122,6 +124,7 @@ static OSStatus output_callback(void *ref, AudioUnitRenderActionFlags *flags, co
 {
     (void)flags; (void)ts; (void)bus;
     raio *io = ref;
+    atomic_fetch_add_explicit(&io->out_callbacks, 1, memory_order_relaxed);
     bool flowing = atomic_load_explicit(&io->audio_flowing, memory_order_relaxed);
     bool short_read = false;
     float pk = 0.0f;
@@ -178,6 +181,7 @@ static void *worker_main(void *arg)
         }
         rdsp_ring_read(io->capture, blk, RDSP_BLOCK);
         rdsp_chain_process(io->chain, blk, blk);
+        atomic_fetch_add_explicit(&io->blocks_processed, 1, memory_order_relaxed);
         if (rdsp_ring_fill(io->playback) > RAIO_BACKLOG_MAX ||
             rdsp_ring_write(io->playback, blk, RDSP_BLOCK) < RDSP_BLOCK)
             atomic_fetch_add_explicit(&io->overruns, 1, memory_order_relaxed);
@@ -355,6 +359,8 @@ raio *raio_create(rdsp_ring *capture, rdsp_ring *playback, rdsp_chain *chain)
     atomic_init(&io->worker_run, false);
     atomic_init(&io->audio_flowing, false);
     atomic_init(&io->in_callbacks, 0);
+    atomic_init(&io->out_callbacks, 0);
+    atomic_init(&io->blocks_processed, 0);
     atomic_init(&io->overruns, 0);
     atomic_init(&io->underruns, 0);
     atomic_init(&io->in_peak, 0u);
@@ -435,6 +441,16 @@ fail:
 unsigned long long raio_input_callback_count(const raio *io)
 {
     return atomic_load_explicit(&((raio *)io)->in_callbacks, memory_order_relaxed);
+}
+
+unsigned long long raio_output_callback_count(const raio *io)
+{
+    return atomic_load_explicit(&((raio *)io)->out_callbacks, memory_order_relaxed);
+}
+
+unsigned long long raio_blocks_processed(const raio *io)
+{
+    return atomic_load_explicit(&((raio *)io)->blocks_processed, memory_order_relaxed);
 }
 
 unsigned long long raio_capture_overruns(const raio *io)

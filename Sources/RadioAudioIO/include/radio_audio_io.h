@@ -47,6 +47,13 @@ void  raio_stop_input(raio *io);
 
 /* Successful input callbacks since create; never reset. */
 unsigned long long raio_input_callback_count(const raio *io);
+/* Output render callbacks since create (silent ones included); never reset.
+   The engine's watchdog uses it to notice an output that stopped calling back. */
+unsigned long long raio_output_callback_count(const raio *io);
+/* Blocks the worker has run through the filter chain since create; never
+   reset. The worker idles until input audio is flowing, so this only moves
+   once it is. */
+unsigned long long raio_blocks_processed(const raio *io);
 /* Capture ring full in the input callback, capture backlog over 2048 frames
    dropped by the worker, or playback backlog over 2048 frames. */
 unsigned long long raio_capture_overruns(const raio *io);

@@ -22,6 +22,7 @@ let rows: [Row] = [
     Row(state: .starting, event: .permissionDenied, next: .permissionNeeded, effects: []),
     Row(state: .starting, event: .ioStarted, next: .running, effects: []),
     Row(state: .starting, event: .ioFailed(reason: "boom"), next: .failed(reason: "boom"), effects: [.stopIO]),
+    Row(state: .running, event: .ioFailed(reason: "boom"), next: .failed(reason: "boom"), effects: [.stopIO]),
     Row(state: .starting, event: .inputLost, next: .waitingForInput, effects: [.stopInputOnly]),
     Row(state: .running, event: .inputLost, next: .waitingForInput, effects: [.stopInputOnly]),
     Row(state: .starting, event: .outputLost, next: .outputUnavailable, effects: [.stopIO]),

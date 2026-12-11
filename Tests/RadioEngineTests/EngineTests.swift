@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import RadioDSP
 @testable import RadioEngine
@@ -10,6 +11,11 @@ private final class FakeIO: AudioIO {
     var stopInputCount = 0
     var startResult: Int32 = 0
     var inputCallbackCount: UInt64 = 0
+    var outputCallbackCount: UInt64 = 0
+    var blocksProcessed: UInt64 = 0
+    /// Simulated faults: the output device stops calling back / the worker stops processing.
+    var outputFrozen = false
+    var workerFrozen = false
     var params: [rdsp_params] = []
 
     func start(inputID: UInt32, outputID: UInt32) -> Int32 {
@@ -24,8 +30,13 @@ private final class FakeIO: AudioIO {
         EngineStats(captureFill: 256, playbackFill: 512, overruns: 1, underruns: 2, latencyMs: 16)
     }
 
-    /// Simulates audio arriving from the input device.
-    func deliver() { inputCallbackCount += 7 }
+    /// Simulates a quarter second of live audio: input callbacks, output callbacks and
+    /// processed blocks all advance, except those frozen by a simulated fault.
+    func deliver() {
+        inputCallbackCount += 7
+        if !outputFrozen { outputCallbackCount += 7 }
+        if !workerFrozen { blocksProcessed += 7 }
+    }
 }
 
 private final class FakeCatalog: DeviceCatalog {
@@ -319,5 +330,131 @@ private struct Rig {
         await d.engine.permissionTask?.value
         #expect(d.engine.state == .off)
         #expect(d.io.starts.isEmpty)
+    }
+
+    // MARK: Output and worker watchdog
+
+    @Test func outputStallShowsUnavailable() async {
+        let r = Rig()
+        await r.startRunning()
+        r.io.outputFrozen = true
+        r.io.deliver()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .running)
+        r.io.deliver()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .outputUnavailable)
+        #expect(r.io.stopCount == 1)
+    }
+
+    @Test func workerStallFails() async {
+        let r = Rig()
+        await r.startRunning()
+        r.io.workerFrozen = true
+        r.io.deliver()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .running)
+        r.io.deliver()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .failed(reason: "Audio processing stopped"))
+        #expect(r.io.stopCount == 1)
+    }
+
+    @Test func healthyAudioKeepsRunning() async {
+        let r = Rig()
+        await r.startRunning()
+        for _ in 0..<20 {
+            r.io.deliver()
+            r.engine.watchdogTick()
+        }
+        #expect(r.engine.state == .running)
+        #expect(r.io.stopCount == 0)
+        #expect(r.io.stopInputCount == 0)
+    }
+
+    @Test func startWithDeadOutputNeverShowsRunning() async {
+        let r = Rig()
+        var seen: [EngineState] = []
+        r.engine.onStateChange = { seen.append($0) }
+        r.io.outputFrozen = true
+        await r.start()
+        for _ in 0..<3 {
+            r.io.deliver()
+            r.engine.watchdogTick()
+        }
+        #expect(r.engine.state == .starting)
+        r.io.deliver()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .outputUnavailable)
+        #expect(r.io.stopCount == 1)
+        #expect(!seen.contains(.running))
+    }
+
+    /// An output that stays listed but stops calling back raises no catalog event, so
+    /// outputUnavailable retries on its own every 2 s (8 ticks) while the output resolves.
+    @Test func stalledOutputRetriesWithoutFlapping() async {
+        let r = Rig()
+        await r.startRunning()
+        r.io.outputFrozen = true
+        r.io.deliver(); r.engine.watchdogTick()
+        r.io.deliver(); r.engine.watchdogTick()
+        #expect(r.engine.state == .outputUnavailable)
+
+        var seen: [EngineState] = []
+        r.engine.onStateChange = { seen.append($0) }
+        for _ in 0..<7 { r.engine.watchdogTick() }
+        #expect(r.engine.state == .outputUnavailable)
+        #expect(r.io.starts.count == 1)
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .starting)
+        #expect(r.io.starts.count == 2)
+
+        // Still dead: input arrives, output does not; back to outputUnavailable, never running.
+        for _ in 0..<4 {
+            r.io.deliver()
+            r.engine.watchdogTick()
+        }
+        #expect(r.engine.state == .outputUnavailable)
+        #expect(!seen.contains(.running))
+
+        // The output comes back: the next retry reaches running.
+        r.io.outputFrozen = false
+        for _ in 0..<8 { r.engine.watchdogTick() }
+        #expect(r.engine.state == .starting)
+        #expect(r.io.starts.count == 3)
+        r.io.deliver()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .running)
+    }
+
+    @Test func missingOutputDoesNotRetry() async {
+        let r = Rig()
+        r.engine.output = .device(headphonesRef)
+        await r.startRunning()
+        r.catalog.list = [digirig, speakers]
+        r.catalog.fire()
+        #expect(r.engine.state == .outputUnavailable)
+        for _ in 0..<20 { r.engine.watchdogTick() }
+        #expect(r.engine.state == .outputUnavailable)
+        #expect(r.io.starts.count == 1)
+    }
+
+    // MARK: Catalog events off the main thread
+
+    /// The real catalog calls onChange on a CoreAudio thread; the engine must hop to the main actor.
+    @Test func catalogChangeOffMainThreadIsHandled() async throws {
+        let r = Rig()
+        await r.startRunning()
+        r.catalog.list = [speakers, headphones]
+        let onChange = try #require(r.catalog.onChange)
+        DispatchQueue.global().async {
+            precondition(!Thread.isMainThread)
+            onChange()
+        }
+        for _ in 0..<200 where r.engine.state != .waitingForInput {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(r.engine.state == .waitingForInput)
+        #expect(r.io.stopInputCount == 1)
     }
 }

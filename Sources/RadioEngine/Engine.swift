@@ -4,7 +4,8 @@ import RadioAudioIO
 import RadioDSP
 
 /// Drives the live audio path through `engineReduce`: resolves devices, starts and stops the
-/// I/O, and watches the input so a stream that dies while still "running" is noticed.
+/// I/O, and watches the input callbacks, the output callbacks and the worker so a path that
+/// dies while still "running" is noticed.
 ///
 /// Everything runs on the main actor. Events are queued, so an effect or `onStateChange` that
 /// feeds another event never re-enters the reducer. Timers: a repeating 250 ms watchdog task
@@ -17,9 +18,11 @@ import RadioDSP
     public var output: OutputChoice = .systemDefault { didSet { if output != oldValue { devicesChanged() } } }
 
     static let rateFailureReason = "The radio interface must run at 48 kHz"
+    static let workerStallReason = "Audio processing stopped"
     private static let log = Logger(subsystem: "com.chris.RadioMonitor", category: "engine")
-    private static let startTicks = 4     // 1 s for audio to arrive after a start
-    private static let stallTicks = 2     // 500 ms without a callback while running
+    private static let startTicks = 4     // 1 s for input and output callbacks to arrive after a start
+    private static let stallTicks = 2     // 500 ms without progress while running
+    private static let outputRetryTicks = 8   // 2 s between output retries in outputUnavailable
     private static let statsEveryTicks = 40
 
     private let catalog: DeviceCatalog
@@ -40,14 +43,28 @@ import RadioDSP
     private var retryTask: Task<Void, Never>?
     private var watchdogTask: Task<Void, Never>?
 
+    /// A monotonic counter as of the last tick, and how many ticks in a row it has not moved.
+    private struct Progress: Equatable {
+        var last: UInt64
+        var quiet = 0
+
+        func after(_ count: UInt64) -> Progress {
+            count != last ? Progress(last: count) : Progress(last: last, quiet: quiet + 1)
+        }
+    }
+
     private enum Watch: Equatable {
         case idle
-        case awaitingAudio(baseline: UInt64, ticks: Int)   // a start returned 0; no callback seen yet
-        case monitoring(last: UInt64, quiet: Int)          // audio is flowing
+        /// A start returned 0; input and output callbacks not both seen yet. Baselines are the
+        /// counters right after the start returned.
+        case awaitingAudio(input: UInt64, output: UInt64, ticks: Int)
+        /// Audio is flowing (running).
+        case monitoring(input: Progress, output: Progress, blocks: Progress)
     }
     private var watch = Watch.idle
     private var inUse: (input: UInt32, output: UInt32)?
     private var tickCount = 0
+    private var unavailableTicks = 0      // ticks since entering outputUnavailable or the last retry
 
     public convenience init(catalog: DeviceCatalog, permission: PermissionProviding) {
         self.init(catalog: catalog, permission: permission, io: CoreAudioIO())
@@ -100,32 +117,55 @@ import RadioDSP
     func watchdogTick() {
         tickCount += 1
         if tickCount % Self.statsEveryTicks == 0 && state != .off { logStats() }
-        let count = io.inputCallbackCount
+        if state == .outputUnavailable {
+            // An output that stays listed but stopped calling back (a sleeping display, AirPlay)
+            // raises no catalog event, so retry on a timer while it still resolves. The retry
+            // only reaches running once its callbacks are seen (awaitingAudio below).
+            unavailableTicks += 1
+            if unavailableTicks >= Self.outputRetryTicks {
+                unavailableTicks = 0
+                devicesChanged()
+            }
+            return
+        }
+        let inCount = io.inputCallbackCount
+        let outCount = io.outputCallbackCount
         switch watch {
         case .idle:
             return
-        case .awaitingAudio(let baseline, let ticks):
-            if count != baseline {
-                watch = .monitoring(last: count, quiet: 0)
+        case .awaitingAudio(let inBase, let outBase, let ticks):
+            let inMoved = inCount != inBase
+            if inMoved && outCount != outBase {
+                watch = .monitoring(input: Progress(last: inCount), output: Progress(last: outCount),
+                                    blocks: Progress(last: io.blocksProcessed))
                 feed(.ioStarted)
                 // Re-check the selection now that audio flows: covers reconnecting -> running,
                 // where a selection change is not acted on and the I/O may be on the old device.
                 devicesChanged()
             } else if ticks + 1 >= Self.startTicks {
                 watch = .idle
-                feed(.inputStalled)
+                feed(inMoved ? .outputLost : .inputStalled)
             } else {
-                watch = .awaitingAudio(baseline: baseline, ticks: ticks + 1)
+                watch = .awaitingAudio(input: inBase, output: outBase, ticks: ticks + 1)
             }
-        case .monitoring(let last, let quiet):
+        case .monitoring(let input, let output, let blocks):
             guard state == .running else { return }
-            if count != last {
-                watch = .monitoring(last: count, quiet: 0)
-            } else if quiet + 1 >= Self.stallTicks {
+            let i = input.after(inCount)
+            let o = output.after(outCount)
+            // The worker idles without input, so only ticks on which input moved count as quiet.
+            let blockCount = io.blocksProcessed
+            let b = blockCount != blocks.last || i.quiet == 0 ? blocks.after(blockCount) : blocks
+            if i.quiet >= Self.stallTicks {
                 watch = .idle
                 feed(.inputStalled)
+            } else if o.quiet >= Self.stallTicks {
+                watch = .idle
+                feed(.outputLost)
+            } else if b.quiet >= Self.stallTicks {
+                watch = .idle
+                feed(.ioFailed(reason: Self.workerStallReason))
             } else {
-                watch = .monitoring(last: last, quiet: quiet + 1)
+                watch = .monitoring(input: i, output: o, blocks: b)
             }
         }
     }
@@ -225,6 +265,7 @@ import RadioDSP
             io.stop()
             watch = .idle
             inUse = nil
+            unavailableTicks = 0      // every way into outputUnavailable stops the I/O
         case .stopInputOnly:
             io.stopInput()
             watch = .idle
@@ -251,9 +292,9 @@ import RadioDSP
         let status = io.start(inputID: inDev.id, outputID: outDev.id)
         if status == 0 {
             inUse = (inDev.id, outDev.id)
-            // Baseline after start returns: any callback counted before this belongs to a run
+            // Baselines after start returns: any callback counted before this belongs to a run
             // that raio_start has already stopped.
-            watch = .awaitingAudio(baseline: io.inputCallbackCount, ticks: 0)
+            watch = .awaitingAudio(input: io.inputCallbackCount, output: io.outputCallbackCount, ticks: 0)
         } else {
             inUse = nil
             watch = .idle

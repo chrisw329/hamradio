@@ -10,6 +10,10 @@ protocol AudioIO: AnyObject {
     func stopInput()
     /// Successful input callbacks so far; only ever grows.
     var inputCallbackCount: UInt64 { get }
+    /// Output render callbacks so far (silent ones included); only ever grows.
+    var outputCallbackCount: UInt64 { get }
+    /// Blocks the worker has run through the filter chain so far; only ever grows.
+    var blocksProcessed: UInt64 { get }
     func setParams(_ p: rdsp_params)
     /// Peaks since the previous call.
     func levels() -> (input: Float, output: Float)
@@ -69,6 +73,8 @@ final class CoreAudioIO: AudioIO {
     func stop() { raio_stop(io) }
     func stopInput() { raio_stop_input(io) }
     var inputCallbackCount: UInt64 { UInt64(raio_input_callback_count(io)) }
+    var outputCallbackCount: UInt64 { UInt64(raio_output_callback_count(io)) }
+    var blocksProcessed: UInt64 { UInt64(raio_blocks_processed(io)) }
 
     func setParams(_ p: rdsp_params) {
         var p = p
