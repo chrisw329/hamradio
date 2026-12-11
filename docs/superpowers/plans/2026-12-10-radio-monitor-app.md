@@ -470,6 +470,7 @@ Transitions (any pair not listed leaves the state unchanged with no effects):
 | `starting` | `selectionChanged` | `starting` | `startIO` |
 | `waitingForInput` | `inputAvailable` | `starting` | `startIO` |
 | `outputUnavailable` | `outputAvailable` | `starting` | `startIO` |
+| `failed` | `inputAvailable` | `starting` | `startIO` |
 
 `ioStarted` means audio is actually arriving: the engine (Task 12) sends it only after the input callback counter has advanced following a start, never merely because the units started. That is what keeps a present-but-dead input in `reconnecting` with a growing attempt number instead of flapping back to `running`.
 
