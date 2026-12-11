@@ -202,8 +202,9 @@ Approach: RBJ cookbook coefficients at `RDSP_RATE`. `set_*` changes coefficients
 - Produces:
 
 ```c
-typedef struct { float over_lin, track_coeff, mean_sq; int primed; } rdsp_crash_limiter;
-void rdsp_crash_limiter_init   (rdsp_crash_limiter *l, float over_db, float track_seconds);  /* use 12 dB, 1.0 s */
+#define RDSP_CRASH_WINDOW_BLOCKS 16   /* 16 x 256 frames = 85 ms */
+typedef struct { float over_lin; float block_ms[RDSP_CRASH_WINDOW_BLOCKS]; int next, count; } rdsp_crash_limiter;
+void rdsp_crash_limiter_init   (rdsp_crash_limiter *l, float over_db);                       /* use 12 dB */
 void rdsp_crash_limiter_process(rdsp_crash_limiter *l, float *io, int frames);
 
 typedef struct { float ceiling_lin, gain, release_coeff; } rdsp_out_limiter;
@@ -211,12 +212,15 @@ void rdsp_out_limiter_init   (rdsp_out_limiter *l, float ceiling_db, float relea
 void rdsp_out_limiter_process(rdsp_out_limiter *l, float *io, int frames);
 ```
 
-Approach: the crash limiter tracks the slow RMS of its own output and clamps any sample above RMS × `over_lin`. It primes its tracker from the first block so audio does not fade in. The output limiter drops gain instantly to hold the ceiling and recovers over `release_ms`.
+Approach: the crash limiter estimates the normal level as the median of the mean squares of the last `RDSP_CRASH_WINDOW_BLOCKS` input blocks (including the current one; fewer while the history fills), floored at 1e-4 RMS, and clamps any sample above sqrt(median) × `over_lin`. A median of recent input, not a slow average of its own output, so a station keying up or audio after silence is clipped for at most about half the window (~40 ms), while crashes shorter than that are fully clamped. (Changed 2026-12-10 after review measured 0.2-0.4 s of clipping on key-up with the original slow-tracker design; see ledger.) The output limiter drops gain instantly to hold the ceiling and recovers over `release_ms`, reaching exactly 1.0 again (bit-exact pass-through) once recovered.
 
 - [ ] **Step 1: Write the failing tests** (`LimiterTests`):
 
 ```swift
-@Test func crashIsClamped()        // 2 s uniform noise at -30 dBFS RMS + 5 ms of ±1.0 at t=1.5 s: max |out| in the burst <= 0.2
+@Test func crashIsClamped()        // 2 s Gaussian noise at -30 dBFS RMS + 5 ms of ±1.0 at t=1.5 s: max |out| in the burst <= 0.2
+@Test func keyUpIsNotMangled()     // Gaussian noise at -40 dBFS RMS for 1 s, then 1 kHz sine at -10 dBFS RMS: no sample altered later than 60 ms after the step
+@Test func recoversAfterSilence()  // 100 ms of zeros, then 1 kHz sine at -23 dBFS: no sample altered later than 60 ms after the onset
+@Test func outLimiterReturnsToBitExact() // one sample at 1.0, then 1 kHz sine at amplitude 0.1: out == in exactly for t >= 2 s
 @Test func steadyToneUntouched()   // 2 s 1 kHz sine at -30 dBFS: out == in within 1e-6 for t >= 0.5 s
 @Test func startsWithoutFadeIn()   // 1 kHz sine at -20 dBFS: RMS of out over 50-100 ms within 1 dB of in
 @Test func ceilingHolds()          // 1 kHz sine amplitude 1.0, ceiling -1 dB: max |out| <= 0.8914
@@ -225,7 +229,7 @@ Approach: the crash limiter tracks the slow RMS of its own output and clamps any
 
 - [ ] **Step 2:** `swift test --filter LimiterTests`. Expected: build failure.
 - [ ] **Step 3:** Implement `limiter.c`.
-- [ ] **Step 4:** `swift test --filter LimiterTests`. Expected: 5 tests pass.
+- [ ] **Step 4:** `swift test --filter LimiterTests`. Expected: 8 tests pass.
 - [ ] **Step 5:** Commit.
 
 ### Task 7: The chain, its settings, and the noise-reduction interface
