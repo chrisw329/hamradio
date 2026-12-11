@@ -1,0 +1,92 @@
+import RadioAudioIO
+import RadioDSP
+
+/// The live audio path as the engine sees it. `CoreAudioIO` is the real one; tests use a fake.
+/// All members are called from the engine's main actor.
+protocol AudioIO: AnyObject {
+    /// A full restart on the two devices. Returns 0, `RAIO_ERR_RATE` (-1) or an OSStatus.
+    func start(inputID: UInt32, outputID: UInt32) -> Int32
+    func stop()
+    func stopInput()
+    /// Successful input callbacks so far; only ever grows.
+    var inputCallbackCount: UInt64 { get }
+    func setParams(_ p: rdsp_params)
+    /// Peaks since the previous call.
+    func levels() -> (input: Float, output: Float)
+    func stats() -> EngineStats
+}
+
+public protocol PermissionProviding: Sendable { func request() async -> Bool }
+
+public struct EngineStats: Equatable, Sendable {
+    public var captureFill: Int, playbackFill: Int
+    public var overruns: UInt64, underruns: UInt64
+    public var latencyMs: Int
+
+    public init(captureFill: Int, playbackFill: Int, overruns: UInt64, underruns: UInt64, latencyMs: Int) {
+        self.captureFill = captureFill
+        self.playbackFill = playbackFill
+        self.overruns = overruns
+        self.underruns = underruns
+        self.latencyMs = latencyMs
+    }
+}
+
+/// Wraps `radio_audio_io.c`. Owns the two rings and the filter chain for its whole lifetime,
+/// so filter settings and the chain's state survive restarts. Not thread-safe: the engine
+/// calls it from the main actor only; the C side runs its own callbacks and worker thread.
+final class CoreAudioIO: AudioIO {
+    private static let ringFrames: Int32 = 8192   // well above the 2048-frame backlog limit plus a large callback
+
+    private let capture: OpaquePointer
+    private let playback: OpaquePointer
+    private let chain: OpaquePointer
+    private let io: OpaquePointer
+
+    init() {
+        guard let capture = rdsp_ring_create(Self.ringFrames),
+              let playback = rdsp_ring_create(Self.ringFrames),
+              let chain = rdsp_chain_create(),
+              let io = raio_create(capture, playback, chain)
+        else { fatalError("CoreAudioIO: out of memory") }
+        self.capture = capture
+        self.playback = playback
+        self.chain = chain
+        self.io = io
+    }
+
+    deinit {
+        raio_destroy(io)            // stops the units and joins the worker first
+        rdsp_chain_destroy(chain)
+        rdsp_ring_destroy(capture)
+        rdsp_ring_destroy(playback)
+    }
+
+    func start(inputID: UInt32, outputID: UInt32) -> Int32 {
+        raio_start(io, inputID, outputID)
+    }
+
+    func stop() { raio_stop(io) }
+    func stopInput() { raio_stop_input(io) }
+    var inputCallbackCount: UInt64 { UInt64(raio_input_callback_count(io)) }
+
+    func setParams(_ p: rdsp_params) {
+        var p = p
+        rdsp_chain_set_params(chain, &p)
+    }
+
+    func levels() -> (input: Float, output: Float) {
+        (raio_input_peak(io), raio_output_peak(io))
+    }
+
+    func stats() -> EngineStats {
+        let captureFill = Int(rdsp_ring_fill(capture))
+        let playbackFill = Int(rdsp_ring_fill(playback))
+        let frames = captureFill + playbackFill + Int(rdsp_chain_latency_frames(chain))
+            + Int(raio_device_latency_frames(io))
+        return EngineStats(captureFill: captureFill, playbackFill: playbackFill,
+                           overruns: UInt64(raio_capture_overruns(io)),
+                           underruns: UInt64(raio_playback_underruns(io)),
+                           latencyMs: Int((Double(frames) * 1000 / Double(RDSP_RATE)).rounded()))
+    }
+}

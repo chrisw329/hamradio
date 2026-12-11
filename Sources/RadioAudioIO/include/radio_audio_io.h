@@ -1,0 +1,67 @@
+#ifndef RADIO_AUDIO_IO_H
+#define RADIO_AUDIO_IO_H
+
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Live audio I/O: one HAL input unit on the radio interface and one HAL output
+   unit on the speakers, joined by two rings with the filter chain on a worker
+   thread in between:
+
+     input callback -> capture ring -> worker (rdsp_chain_process) -> playback ring -> output callback
+
+   Audio is mono float32 at RDSP_RATE. The two render callbacks only render,
+   copy and count: no allocation, locks, logging or Objective-C/Swift.
+
+   Threads: create, destroy, start, stop, stop_input and device_latency_frames
+   must be called from one control thread (the engine's main actor). The
+   counters and peaks may be read from any thread. The rings and the chain are
+   owned by the caller and must outlive the raio. */
+
+/* From radiodsp.h (repeated typedefs are valid C11). Not included here: the
+   build's generated module map names that header "RadioDSP.h", and including
+   it by its on-disk name trips -Wnonportable-include-path. */
+typedef struct rdsp_ring rdsp_ring;
+typedef struct rdsp_chain rdsp_chain;
+
+#define RAIO_ERR_RATE (-1)   /* input device could not be set to 48 kHz */
+
+typedef struct raio raio;
+
+/* Returns NULL on allocation failure. */
+raio *raio_create(rdsp_ring *capture, rdsp_ring *playback, rdsp_chain *chain);
+/* Stops everything first. NULL is ignored. */
+void  raio_destroy(raio *io);
+/* Always a full restart: stops anything still running, empties both rings,
+   pre-fills the playback ring with 512 frames of silence, then starts the
+   worker, the output unit and the input unit.
+   Returns 0, RAIO_ERR_RATE, or the failing OSStatus (everything is stopped
+   again on failure). */
+int   raio_start(raio *io, unsigned int input_device_id, unsigned int output_device_id);
+/* Stops both units and joins the worker. Idempotent. */
+void  raio_stop(raio *io);
+/* Stops only the input unit; output and worker keep running (silence). */
+void  raio_stop_input(raio *io);
+
+/* Successful input callbacks since create; never reset. */
+unsigned long long raio_input_callback_count(const raio *io);
+/* Capture ring full in the input callback, capture backlog over 2048 frames
+   dropped by the worker, or playback backlog over 2048 frames. */
+unsigned long long raio_capture_overruns(const raio *io);
+/* Output callbacks that found fewer frames than requested while the input
+   was running. */
+unsigned long long raio_playback_underruns(const raio *io);
+float raio_input_peak(raio *io);    /* peak since the previous call */
+float raio_output_peak(raio *io);
+/* Latency both devices report (device + safety offset + stream latency +
+   I/O buffer), in RDSP_RATE frames, as of the last successful start; 0 when
+   stopped. */
+int   raio_device_latency_frames(const raio *io);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

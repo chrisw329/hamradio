@@ -1,0 +1,440 @@
+#include "radio_audio_io.h"
+
+/* The generated module map for RadioDSP names its umbrella header "RadioDSP.h";
+   on this case-insensitive file system that is radiodsp.h, and clang warns
+   that the two spellings differ. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wnonportable-include-path"
+#include "radiodsp.h"
+#pragma clang diagnostic pop
+
+#include <AudioToolbox/AudioToolbox.h>
+#include <CoreAudio/CoreAudio.h>
+#include <math.h>
+#include <os/log.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#define RAIO_MAX_FRAMES   8192   /* largest callback we render in one go */
+#define RAIO_BACKLOG_MAX  2048   /* ring fill above this counts as an overrun */
+#define RAIO_PREFILL      512    /* frames of silence queued before output starts */
+#define RAIO_IO_BUFFER    256    /* requested device I/O buffer, frames */
+
+/* Ownership: the rings and the chain belong to the caller. Control functions
+   run on one control thread; the input callback (CoreAudio input thread), the
+   output callback (CoreAudio output thread) and the worker touch only the
+   rings, the preallocated buffers and the atomics below.
+
+   Ring roles: capture  - producer input callback, consumer worker;
+               playback - producer worker, consumer output callback.
+   The control thread touches a ring (drain, prefill) only in raio_start after
+   raio_stop has disposed both units and joined the worker, i.e. while both
+   sides are quiescent; AudioComponentInstanceDispose and pthread_join order
+   those accesses after the last callback/worker access. */
+struct raio {
+    rdsp_ring  *capture, *playback;
+    rdsp_chain *chain;
+
+    AudioUnit in_unit, out_unit;      /* control thread only (set before start, cleared after dispose) */
+    pthread_t worker;
+    int       worker_started;         /* control thread only */
+    int       latency_frames;         /* control thread only */
+    atomic_bool worker_run;
+    atomic_bool input_running;        /* gates underrun counting */
+
+    /* Statistics: monotonic, relaxed (read only for display / the watchdog). */
+    _Atomic unsigned long long in_callbacks;
+    _Atomic unsigned long long overruns;   /* input callback and worker */
+    _Atomic unsigned long long underruns;
+    atomic_uint in_peak, out_peak;         /* float bits; non-negative floats order like their bits */
+
+    /* Preallocated callback buffers. in_buf: input callback only; out_buf: output callback only. */
+    AudioBufferList in_abl;
+    float in_buf[RAIO_MAX_FRAMES];
+    float out_buf[RAIO_MAX_FRAMES];
+};
+
+/* ---- helpers shared by the audio threads (no allocation, locks, logging) */
+
+static void peak_raise(atomic_uint *slot, float v)
+{
+    unsigned bits;
+    memcpy(&bits, &v, sizeof bits);
+    unsigned cur = atomic_load_explicit(slot, memory_order_relaxed);
+    while (bits > cur &&
+           !atomic_compare_exchange_weak_explicit(slot, &cur, bits, memory_order_relaxed, memory_order_relaxed)) {
+    }
+}
+
+static float peak_take(atomic_uint *slot)
+{
+    unsigned bits = atomic_exchange_explicit(slot, 0u, memory_order_relaxed);
+    float v;
+    memcpy(&v, &bits, sizeof v);
+    return v;
+}
+
+static float block_peak(const float *x, UInt32 n)
+{
+    float pk = 0.0f;
+    for (UInt32 i = 0; i < n; i++) {
+        float a = fabsf(x[i]);
+        if (a > pk) pk = a;   /* NaN compares false and is skipped */
+    }
+    return pk;
+}
+
+/* ---- callbacks ---------------------------------------------------------- */
+
+static OSStatus input_callback(void *ref, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts,
+                               UInt32 bus, UInt32 frames, AudioBufferList *unused)
+{
+    (void)bus; (void)unused;
+    raio *io = ref;
+    if (frames == 0 || frames > RAIO_MAX_FRAMES) return kAudioUnitErr_TooManyFramesToProcess;
+    io->in_abl.mNumberBuffers = 1;
+    io->in_abl.mBuffers[0].mNumberChannels = 1;
+    io->in_abl.mBuffers[0].mDataByteSize = frames * (UInt32)sizeof(float);
+    io->in_abl.mBuffers[0].mData = io->in_buf;
+    OSStatus st = AudioUnitRender(io->in_unit, flags, ts, 1, frames, &io->in_abl);
+    if (st != noErr) return st;   /* no audio arrived: the counter does not move */
+
+    int written = rdsp_ring_write(io->capture, io->in_buf, (int)frames);
+    if (written < (int)frames) atomic_fetch_add_explicit(&io->overruns, 1, memory_order_relaxed);
+    peak_raise(&io->in_peak, block_peak(io->in_buf, frames));
+    atomic_fetch_add_explicit(&io->in_callbacks, 1, memory_order_relaxed);
+    return noErr;
+}
+
+static OSStatus output_callback(void *ref, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *ts,
+                                UInt32 bus, UInt32 frames, AudioBufferList *abl)
+{
+    (void)flags; (void)ts; (void)bus;
+    raio *io = ref;
+    bool short_read = false;
+    float pk = 0.0f;
+    for (UInt32 done = 0; done < frames;) {
+        UInt32 n = frames - done;
+        if (n > RAIO_MAX_FRAMES) n = RAIO_MAX_FRAMES;
+        int got = rdsp_ring_read(io->playback, io->out_buf, (int)n);
+        if (got < (int)n) {
+            memset(io->out_buf + got, 0, (size_t)(n - (UInt32)got) * sizeof(float));
+            short_read = true;
+        }
+        float p = block_peak(io->out_buf, (UInt32)got);
+        if (p > pk) pk = p;
+        /* Copy the mono sample to every channel of every buffer, whatever the layout. */
+        for (UInt32 b = 0; b < abl->mNumberBuffers; b++) {
+            AudioBuffer *buf = &abl->mBuffers[b];
+            float *dst = buf->mData;
+            UInt32 nch = buf->mNumberChannels ? buf->mNumberChannels : 1;
+            if (!dst) continue;
+            UInt32 cap = buf->mDataByteSize / ((UInt32)sizeof(float) * nch);
+            for (UInt32 i = 0; i < n && done + i < cap; i++)
+                for (UInt32 c = 0; c < nch; c++) dst[(done + i) * nch + c] = io->out_buf[i];
+        }
+        done += n;
+    }
+    if (short_read && atomic_load_explicit(&io->input_running, memory_order_relaxed))
+        atomic_fetch_add_explicit(&io->underruns, 1, memory_order_relaxed);
+    peak_raise(&io->out_peak, pk);
+    return noErr;
+}
+
+/* ---- worker ------------------------------------------------------------- */
+
+static void *worker_main(void *arg)
+{
+    raio *io = arg;
+    float blk[RDSP_BLOCK];
+    const struct timespec nap = { 0, 1000000 };   /* 1 ms */
+    while (atomic_load_explicit(&io->worker_run, memory_order_acquire)) {
+        int fill = rdsp_ring_fill(io->capture);
+        if (fill > RAIO_BACKLOG_MAX) {
+            /* fill is a snapshot; the producer can only add, so >= RDSP_BLOCK stays. */
+            rdsp_ring_drop(io->capture, fill - RDSP_BLOCK);
+            atomic_fetch_add_explicit(&io->overruns, 1, memory_order_relaxed);
+            fill = RDSP_BLOCK;
+        }
+        if (fill < RDSP_BLOCK) {
+            nanosleep(&nap, NULL);
+            continue;
+        }
+        rdsp_ring_read(io->capture, blk, RDSP_BLOCK);
+        rdsp_chain_process(io->chain, blk, blk);
+        if (rdsp_ring_fill(io->playback) > RAIO_BACKLOG_MAX ||
+            rdsp_ring_write(io->playback, blk, RDSP_BLOCK) < RDSP_BLOCK)
+            atomic_fetch_add_explicit(&io->overruns, 1, memory_order_relaxed);
+    }
+    return NULL;
+}
+
+/* ---- device properties (control thread) --------------------------------- */
+
+static AudioObjectPropertyAddress addr(AudioObjectPropertySelector sel, AudioObjectPropertyScope scope)
+{
+    AudioObjectPropertyAddress a = { sel, scope, kAudioObjectPropertyElementMain };
+    return a;
+}
+
+static UInt32 get_u32(AudioObjectID obj, AudioObjectPropertySelector sel, AudioObjectPropertyScope scope)
+{
+    AudioObjectPropertyAddress a = addr(sel, scope);
+    UInt32 v = 0, size = sizeof v;
+    if (AudioObjectGetPropertyData(obj, &a, 0, NULL, &size, &v) != noErr) return 0;
+    return v;
+}
+
+static OSStatus get_rate(AudioObjectID dev, Float64 *rate)
+{
+    AudioObjectPropertyAddress a = addr(kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal);
+    UInt32 size = sizeof *rate;
+    return AudioObjectGetPropertyData(dev, &a, 0, NULL, &size, rate);
+}
+
+/* The input side does no rate conversion: the device itself must run at 48 kHz. */
+static int ensure_input_rate(AudioObjectID dev)
+{
+    Float64 rate = 0;
+    OSStatus st = get_rate(dev, &rate);
+    if (st != noErr) return (int)st;
+    if (rate == RDSP_RATE) return 0;
+    os_log(OS_LOG_DEFAULT, "radio_audio_io: input device at %.0f Hz, setting %d Hz", rate, RDSP_RATE);
+    Float64 want = RDSP_RATE;
+    AudioObjectPropertyAddress a = addr(kAudioDevicePropertyNominalSampleRate, kAudioObjectPropertyScopeGlobal);
+    if (AudioObjectSetPropertyData(dev, &a, 0, NULL, sizeof want, &want) != noErr) return RAIO_ERR_RATE;
+    /* The change is asynchronous: wait up to 1 s for it to show. */
+    const struct timespec tick = { 0, 10000000 };
+    for (int i = 0; i < 100; i++) {
+        if (get_rate(dev, &rate) == noErr && rate == RDSP_RATE) return 0;
+        nanosleep(&tick, NULL);
+    }
+    return RAIO_ERR_RATE;
+}
+
+static void request_io_buffer(AudioObjectID dev, const char *which)
+{
+    AudioObjectPropertyAddress a = addr(kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal);
+    UInt32 frames = RAIO_IO_BUFFER;
+    OSStatus st = AudioObjectSetPropertyData(dev, &a, 0, NULL, sizeof frames, &frames);
+    if (st != noErr)
+        os_log(OS_LOG_DEFAULT, "radio_audio_io: %{public}s device refused a %d-frame buffer (status %d); keeping %u",
+               which, RAIO_IO_BUFFER, (int)st, get_u32(dev, kAudioDevicePropertyBufferFrameSize,
+                                                         kAudioObjectPropertyScopeGlobal));
+}
+
+/* Device latency + safety offset + first stream's latency + I/O buffer, in RDSP_RATE frames. */
+static int device_latency(AudioObjectID dev, AudioObjectPropertyScope scope)
+{
+    UInt32 total = get_u32(dev, kAudioDevicePropertyLatency, scope)
+                 + get_u32(dev, kAudioDevicePropertySafetyOffset, scope)
+                 + get_u32(dev, kAudioDevicePropertyBufferFrameSize, kAudioObjectPropertyScopeGlobal);
+    AudioObjectPropertyAddress a = addr(kAudioDevicePropertyStreams, scope);
+    UInt32 size = 0;
+    if (AudioObjectGetPropertyDataSize(dev, &a, 0, NULL, &size) == noErr && size >= sizeof(AudioStreamID)) {
+        AudioStreamID *streams = malloc(size);
+        if (streams) {
+            if (AudioObjectGetPropertyData(dev, &a, 0, NULL, &size, streams) == noErr && size >= sizeof(AudioStreamID))
+                total += get_u32(streams[0], kAudioStreamPropertyLatency, kAudioObjectPropertyScopeGlobal);
+            free(streams);
+        }
+    }
+    Float64 rate = 0;
+    if (get_rate(dev, &rate) != noErr || rate <= 0) rate = RDSP_RATE;
+    return (int)((Float64)total * RDSP_RATE / rate + 0.5);
+}
+
+/* ---- audio units (control thread) --------------------------------------- */
+
+static AudioStreamBasicDescription float_format(UInt32 channels)
+{
+    AudioStreamBasicDescription f;
+    memset(&f, 0, sizeof f);
+    f.mSampleRate = RDSP_RATE;
+    f.mFormatID = kAudioFormatLinearPCM;
+    f.mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved;
+    f.mBytesPerPacket = sizeof(float);
+    f.mFramesPerPacket = 1;
+    f.mBytesPerFrame = sizeof(float);
+    f.mChannelsPerFrame = channels;
+    f.mBitsPerChannel = 32;
+    return f;
+}
+
+static OSStatus new_hal_unit(AudioUnit *out)
+{
+    AudioComponentDescription d = { kAudioUnitType_Output, kAudioUnitSubType_HALOutput,
+                                    kAudioUnitManufacturer_Apple, 0, 0 };
+    AudioComponent c = AudioComponentFindNext(NULL, &d);
+    if (!c) return kAudioHardwareUnspecifiedError;
+    return AudioComponentInstanceNew(c, out);
+}
+
+static void dispose_unit(AudioUnit *u)
+{
+    if (!*u) return;
+    /* Errors are ignored: the device may already be gone. */
+    AudioOutputUnitStop(*u);
+    AudioUnitUninitialize(*u);
+    AudioComponentInstanceDispose(*u);
+    *u = NULL;
+}
+
+#define TRY(expr) do { st = (expr); if (st != noErr) return st; } while (0)
+
+static OSStatus setup_input(raio *io, AudioDeviceID dev)
+{
+    OSStatus st;
+    TRY(new_hal_unit(&io->in_unit));
+    AudioUnit u = io->in_unit;
+    UInt32 on = 1, off = 0, max_frames = RAIO_MAX_FRAMES;
+    /* EnableIO must be set before the device. */
+    TRY(AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &on, sizeof on));
+    TRY(AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &off, sizeof off));
+    TRY(AudioUnitSetProperty(u, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, sizeof dev));
+    AudioStreamBasicDescription f = float_format(1);
+    TRY(AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 1, &f, sizeof f));
+    TRY(AudioUnitSetProperty(u, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0,
+                             &max_frames, sizeof max_frames));
+    AURenderCallbackStruct cb = { input_callback, io };
+    TRY(AudioUnitSetProperty(u, kAudioOutputUnitProperty_SetInputCallback, kAudioUnitScope_Global, 0, &cb, sizeof cb));
+    TRY(AudioUnitInitialize(u));
+    return noErr;
+}
+
+static OSStatus setup_output(raio *io, AudioDeviceID dev)
+{
+    OSStatus st;
+    TRY(new_hal_unit(&io->out_unit));
+    AudioUnit u = io->out_unit;
+    UInt32 on = 1, off = 0, max_frames = RAIO_MAX_FRAMES;
+    TRY(AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Output, 0, &on, sizeof on));
+    TRY(AudioUnitSetProperty(u, kAudioOutputUnitProperty_EnableIO, kAudioUnitScope_Input, 1, &off, sizeof off));
+    TRY(AudioUnitSetProperty(u, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &dev, sizeof dev));
+    /* Device-side format of element 0: we only take its channel count. The
+       unit converts 48 kHz to the device rate if they differ. */
+    AudioStreamBasicDescription hw;
+    UInt32 size = sizeof hw;
+    TRY(AudioUnitGetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &hw, &size));
+    AudioStreamBasicDescription f = float_format(hw.mChannelsPerFrame ? hw.mChannelsPerFrame : 2);
+    TRY(AudioUnitSetProperty(u, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &f, sizeof f));
+    TRY(AudioUnitSetProperty(u, kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0,
+                             &max_frames, sizeof max_frames));
+    AURenderCallbackStruct cb = { output_callback, io };
+    TRY(AudioUnitSetProperty(u, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &cb, sizeof cb));
+    TRY(AudioUnitInitialize(u));
+    return noErr;
+}
+
+/* ---- public API --------------------------------------------------------- */
+
+raio *raio_create(rdsp_ring *capture, rdsp_ring *playback, rdsp_chain *chain)
+{
+    if (!capture || !playback || !chain) return NULL;
+    raio *io = calloc(1, sizeof *io);
+    if (!io) return NULL;
+    io->capture = capture;
+    io->playback = playback;
+    io->chain = chain;
+    atomic_init(&io->worker_run, false);
+    atomic_init(&io->input_running, false);
+    atomic_init(&io->in_callbacks, 0);
+    atomic_init(&io->overruns, 0);
+    atomic_init(&io->underruns, 0);
+    atomic_init(&io->in_peak, 0u);
+    atomic_init(&io->out_peak, 0u);
+    return io;
+}
+
+void raio_destroy(raio *io)
+{
+    if (!io) return;
+    raio_stop(io);
+    free(io);
+}
+
+void raio_stop_input(raio *io)
+{
+    atomic_store_explicit(&io->input_running, false, memory_order_relaxed);
+    dispose_unit(&io->in_unit);
+}
+
+void raio_stop(raio *io)
+{
+    raio_stop_input(io);
+    dispose_unit(&io->out_unit);
+    if (io->worker_started) {
+        atomic_store_explicit(&io->worker_run, false, memory_order_release);
+        pthread_join(io->worker, NULL);
+        io->worker_started = 0;
+    }
+    io->latency_frames = 0;
+}
+
+int raio_start(raio *io, unsigned int input_device_id, unsigned int output_device_id)
+{
+    raio_stop(io);
+
+    /* Both sides are quiescent now (see struct comment): empty the rings. */
+    rdsp_ring_drop(io->capture, rdsp_ring_fill(io->capture));
+    rdsp_ring_drop(io->playback, rdsp_ring_fill(io->playback));
+
+    int st = ensure_input_rate(input_device_id);
+    if (st != 0) return st;
+    request_io_buffer(input_device_id, "input");
+    request_io_buffer(output_device_id, "output");
+
+    if ((st = setup_input(io, input_device_id)) != noErr) goto fail;
+    if ((st = setup_output(io, output_device_id)) != noErr) goto fail;
+
+    /* Pre-fill before the output unit starts so its first callbacks do not
+       underrun. Written here, before the worker exists; pthread_create orders
+       it before the worker's own writes, so the ring keeps one producer. */
+    static const float silence[RAIO_PREFILL];
+    rdsp_ring_write(io->playback, silence, RAIO_PREFILL);
+
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
+    atomic_store_explicit(&io->worker_run, true, memory_order_release);
+    int rc = pthread_create(&io->worker, &attr, worker_main, io);
+    pthread_attr_destroy(&attr);
+    if (rc != 0) { st = kAudioHardwareUnspecifiedError; goto fail; }
+    io->worker_started = 1;
+
+    if ((st = AudioOutputUnitStart(io->out_unit)) != noErr) goto fail;
+    atomic_store_explicit(&io->input_running, true, memory_order_relaxed);
+    if ((st = AudioOutputUnitStart(io->in_unit)) != noErr) goto fail;
+
+    io->latency_frames = device_latency(input_device_id, kAudioObjectPropertyScopeInput)
+                       + device_latency(output_device_id, kAudioObjectPropertyScopeOutput);
+    return 0;
+
+fail:
+    raio_stop(io);
+    return st;
+}
+
+unsigned long long raio_input_callback_count(const raio *io)
+{
+    return atomic_load_explicit(&((raio *)io)->in_callbacks, memory_order_relaxed);
+}
+
+unsigned long long raio_capture_overruns(const raio *io)
+{
+    return atomic_load_explicit(&((raio *)io)->overruns, memory_order_relaxed);
+}
+
+unsigned long long raio_playback_underruns(const raio *io)
+{
+    return atomic_load_explicit(&((raio *)io)->underruns, memory_order_relaxed);
+}
+
+float raio_input_peak(raio *io)  { return peak_take(&io->in_peak); }
+float raio_output_peak(raio *io) { return peak_take(&io->out_peak); }
+
+int raio_device_latency_frames(const raio *io) { return io->latency_frames; }

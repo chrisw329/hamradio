@@ -12,7 +12,9 @@ let package = Package(
     targets: [
         .target(name: "RadioDSP"),
         .testTarget(name: "RadioDSPTests", dependencies: ["RadioDSP"]),
-        .target(name: "RadioEngine", dependencies: ["RadioDSP"]),
+        .target(name: "RadioAudioIO", dependencies: ["RadioDSP"],
+                linkerSettings: [.linkedFramework("CoreAudio"), .linkedFramework("AudioToolbox")]),
+        .target(name: "RadioEngine", dependencies: ["RadioDSP", "RadioAudioIO"]),
         .executableTarget(name: "radiodsp-cli", dependencies: ["RadioEngine", "RadioDSP"]),
         .executableTarget(name: "radiomonitor-cli", dependencies: ["RadioEngine"]),
         .testTarget(name: "RadioEngineTests", dependencies: ["RadioEngine", "RadioDSP"]),
