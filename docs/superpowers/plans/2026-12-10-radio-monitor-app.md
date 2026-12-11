@@ -465,7 +465,9 @@ Transitions (any pair not listed leaves the state unchanged with no effects):
 | `reconnecting(n)` | `ioStarted` | `running` | `cancelRetry` |
 | `reconnecting(n)` | `inputStalled` | `reconnecting(n+1)` | `stopInputOnly`, `scheduleRetry(retryDelay(n+1))` |
 | `reconnecting(n)` | `ioFailed` | `reconnecting(n+1)` | `scheduleRetry(retryDelay(n+1))` |
-| `reconnecting(n)` | `inputLost` | `waitingForInput` | `cancelRetry` |
+| `reconnecting(n)` | `inputLost` | `waitingForInput` | `stopInputOnly`, `cancelRetry` |
+| `reconnecting(n)` | `outputLost` | `outputUnavailable` | `stopIO`, `cancelRetry` |
+| `starting` | `selectionChanged` | `starting` | `startIO` |
 | `waitingForInput` | `inputAvailable` | `starting` | `startIO` |
 | `outputUnavailable` | `outputAvailable` | `starting` | `startIO` |
 
