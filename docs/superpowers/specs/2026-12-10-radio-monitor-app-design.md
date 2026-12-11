@@ -11,7 +11,7 @@ A small Mac app that lives in the menu bar. It takes the receive audio from the 
 
 It replaces the old `radio-monitor` command, which piped the audio straight through with `sox` and had no filters.
 
-What the owner asked for, in his words: "an icon to start stop and change filters", "noise filters", and the "NNR" filter from a video about AetherSDR.
+What the owner asked for, in their words: "an icon to start stop and change filters", "noise filters", and the "NNR" filter from a video about AetherSDR.
 
 Why, as far as stated or evident:
 
@@ -111,7 +111,7 @@ Each item says how it is known.
 3. **Use an existing program.** AetherSDR's NNR works on FlexRadio, KiwiSDR and Web-888 audio; I found no way to feed it a sound card. General audio hosts have no NNR plug-in. RM Noise is a cloud service.
 4. **A cross-platform app** (Qt, Electron, Python) so the NUC could run the same program. Worse menu-bar and audio-device behaviour on the Mac. Keeping the filter core in portable C gets the reuse without that cost.
 
-The owner handed over the technical choices, so option 1 is my call, not something he picked.
+The owner handed over the technical choices, so option 1 is my call, not something they picked.
 
 ## 6. The design
 
@@ -191,7 +191,7 @@ Exact filter orders and time constants beyond what the plan pins, the lock-free 
 ## 7. Licence
 
 - Using WDSP (GPL-2.0-or-later), AetherSDR's port layer (GPL-3.0) and FFTW (GPL-2.0-or-later) makes the app GPL-3.0-or-later.
-- For personal use on his own Mac this places no obligations on the owner (GPL FAQ, "NoDistributionRequirements").
+- For personal use on their own Mac this places no obligations on the owner (GPL FAQ, "NoDistributionRequirements").
 - If the app is ever given to anyone else, the whole app must be offered with source under the GPL, and it could not go on the Mac App Store.
 - The About section credits WDSP and Warren Pratt NR0V, and AetherSDR for the port layer.
 

@@ -131,7 +131,7 @@ target_link_libraries(nnr-spike PRIVATE aether::wdsp ${SNDFILE_LIBRARIES} ${FFTW
 
 - [ ] **Step 1:** For every voice fixture, run models 0 and 1 at floors −15, −25 and −40, writing `Spike/out/<fixture>.m<model>.f<floor>.wav`. For each, also write `<same>.ab.wav` that alternates 8 s of the raw recording with the same 8 s filtered (shift the filtered file by `delay_frames` so the passages line up).
 - [ ] **Step 2:** Record in `docs/spike-results.md`: `create_ms`, `delay_frames` and `rtf` per model, measured on this Mac.
-- [ ] **Step 3:** The owner listens to the `.ab.wav` files and says, per fixture and setting, better, same or worse than raw. Record his words.
+- [ ] **Step 3:** The owner listens to the `.ab.wav` files and says, per fixture and setting, better, same or worse than raw. Record their words.
 - [ ] **Step 4: Decide.** Go, if all hold:
   - Standard `rtf` ≤ 0.25.
   - `delay_frames` ≤ 3840 (80 ms).
