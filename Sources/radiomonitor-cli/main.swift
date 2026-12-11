@@ -91,8 +91,7 @@ func parseRun(_ args: [String]) -> RunOptions {
     signal(SIGINT, SIG_IGN)
     let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
     sigint.setEventHandler {
-        engine.stop()
-        print("state=off")
+        engine.stop()   // prints state=off through onStateChange
         exit(0)
     }
     sigint.resume()
