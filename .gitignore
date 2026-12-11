@@ -12,3 +12,6 @@ xcuserdata/
 Spike/build/
 Spike/out/
 Fixtures/raw/
+
+# Agent build workspace
+.superpowers/
