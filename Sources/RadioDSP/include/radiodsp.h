@@ -96,6 +96,28 @@ void rdsp_chain_process(rdsp_chain *c, const float *in, float *out);
    otherwise 0, as of the last processed block. */
 int  rdsp_chain_latency_frames(const rdsp_chain *c);
 
+/* ---- Ring buffer --------------------------------------------------------
+   Lock-free single-producer single-consumer queue of float frames (mono).
+   Exactly one thread may call write; exactly one (other) thread may call
+   read and drop. write, read, fill and drop never allocate, lock or block,
+   so they are safe on realtime audio threads. */
+
+typedef struct rdsp_ring rdsp_ring;
+/* Allocates; capacity is rounded up to a power of two. Returns NULL if
+   capacity_frames <= 0 or on failure. Not for realtime threads. */
+rdsp_ring *rdsp_ring_create(int capacity_frames);
+/* Both sides must have stopped using the ring. NULL is ignored. */
+void rdsp_ring_destroy(rdsp_ring *r);
+/* Producer only. Returns frames written; short (possibly 0) when full. */
+int  rdsp_ring_write(rdsp_ring *r, const float *src, int frames);
+/* Consumer only. Returns frames read; short (possibly 0) when empty. */
+int  rdsp_ring_read(rdsp_ring *r, float *dst, int frames);
+/* Either side: a snapshot of the frames queued. It may be stale by the time the
+   caller acts: the producer can only see it shrink, the consumer only grow. */
+int  rdsp_ring_fill(const rdsp_ring *r);
+/* Consumer only. Discards the oldest min(frames, fill) frames. */
+void rdsp_ring_drop(rdsp_ring *r, int frames);
+
 #ifdef __cplusplus
 }
 #endif
