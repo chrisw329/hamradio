@@ -17,7 +17,7 @@ let package = Package(
         .target(name: "RadioEngine", dependencies: ["RadioDSP", "RadioAudioIO"]),
         .executableTarget(name: "radiodsp-cli", dependencies: ["RadioEngine", "RadioDSP"]),
         .executableTarget(name: "radiomonitor-cli", dependencies: ["RadioEngine"]),
-        .testTarget(name: "RadioEngineTests", dependencies: ["RadioEngine", "RadioDSP"]),
+        .testTarget(name: "RadioEngineTests", dependencies: ["RadioEngine", "RadioDSP", "RadioAudioIO"]),
     ],
     cLanguageStandard: .c11
 )

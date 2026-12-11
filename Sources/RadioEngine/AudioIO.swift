@@ -40,7 +40,7 @@ public struct EngineStats: Equatable, Sendable {
 /// so filter settings and the chain's state survive restarts. Not thread-safe: the engine
 /// calls it from the main actor only; the C side runs its own callbacks and worker thread.
 final class CoreAudioIO: AudioIO {
-    private static let ringFrames: Int32 = 8192   // well above the 2048-frame backlog limit plus a large callback
+    private static let ringFrames: Int32 = 8192   // well above the 2048/1024-frame backlog limits plus a large callback
 
     private let capture: OpaquePointer
     private let playback: OpaquePointer

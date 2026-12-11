@@ -20,8 +20,9 @@
 #include <time.h>
 
 #define RAIO_MAX_FRAMES   8192   /* largest callback we render in one go */
-#define RAIO_BACKLOG_MAX  2048   /* ring fill above this counts as an overrun */
-#define RAIO_PREFILL      512    /* frames of silence queued before output starts */
+#define RAIO_BACKLOG_MAX  2048   /* capture fill above this is dropped and counts as an overrun */
+#define RAIO_PLAYBACK_MAX 1024   /* playback fill above this starts discarding produced blocks */
+#define RAIO_PREFILL      512    /* frames of silence queued before output starts; playback target */
 #define RAIO_IO_BUFFER    256    /* requested device I/O buffer, frames */
 
 /* Ownership: the rings and the chain belong to the caller. Control functions
@@ -158,10 +159,16 @@ static OSStatus output_callback(void *ref, AudioUnitRenderActionFlags *flags, co
 
 /* ---- worker ------------------------------------------------------------- */
 
+int raio_playback_discard(int fill, int was_discarding)
+{
+    return was_discarding ? fill > RAIO_PREFILL : fill > RAIO_PLAYBACK_MAX;
+}
+
 static void *worker_main(void *arg)
 {
     raio *io = arg;
     float blk[RDSP_BLOCK];
+    int discarding = 0;   /* playback backlog latch, see raio_playback_discard */
     const struct timespec nap = { 0, 1000000 };   /* 1 ms */
     while (atomic_load_explicit(&io->worker_run, memory_order_acquire)) {
         if (!atomic_load_explicit(&io->audio_flowing, memory_order_relaxed)) {
@@ -182,8 +189,11 @@ static void *worker_main(void *arg)
         rdsp_ring_read(io->capture, blk, RDSP_BLOCK);
         rdsp_chain_process(io->chain, blk, blk);
         atomic_fetch_add_explicit(&io->blocks_processed, 1, memory_order_relaxed);
-        if (rdsp_ring_fill(io->playback) > RAIO_BACKLOG_MAX ||
-            rdsp_ring_write(io->playback, blk, RDSP_BLOCK) < RDSP_BLOCK)
+        /* Playback backlog (zeros played during a hiccup, real audio queued behind):
+           discard produced blocks until the fill is back at the pre-fill target, so
+           latency re-centres instead of ratcheting up. */
+        discarding = raio_playback_discard(rdsp_ring_fill(io->playback), discarding);
+        if (discarding || rdsp_ring_write(io->playback, blk, RDSP_BLOCK) < RDSP_BLOCK)
             atomic_fetch_add_explicit(&io->overruns, 1, memory_order_relaxed);
     }
     return NULL;

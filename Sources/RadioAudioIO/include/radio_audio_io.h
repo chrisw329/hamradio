@@ -55,7 +55,8 @@ unsigned long long raio_output_callback_count(const raio *io);
    once it is. */
 unsigned long long raio_blocks_processed(const raio *io);
 /* Capture ring full in the input callback, capture backlog over 2048 frames
-   dropped by the worker, or playback backlog over 2048 frames. */
+   dropped by the worker, or a processed block discarded by the playback
+   backlog rule (raio_playback_discard), one per block. */
 unsigned long long raio_capture_overruns(const raio *io);
 /* Output callbacks that found fewer frames than requested, counted only once
    input audio is flowing (from the first successful input callback of a run
@@ -68,6 +69,13 @@ float raio_output_peak(raio *io);
    I/O buffer), in RDSP_RATE frames, as of the last successful start; 0 when
    stopped. */
 int   raio_device_latency_frames(const raio *io);
+
+/* The worker's playback backlog rule, pure (exposed for tests). Called with the
+   playback ring fill before each processed block is written, and the previous
+   result. Returns nonzero to discard the block: it starts when the fill is
+   over 1024 frames and keeps on until the fill is back at the 512-frame
+   pre-fill target. */
+int   raio_playback_discard(int fill, int was_discarding);
 
 #ifdef __cplusplus
 }
