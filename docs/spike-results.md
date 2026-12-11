@@ -20,3 +20,24 @@ measured loop is `xnnr` only. Delay is 2456 frames (about 51 ms) for both.
 Passed. 1 kHz tone plus noise, `--model 0 --floor -40`: RMS (after 5 s) in 0.035473, out 0.000318,
 ratio 0.009 (threshold 0.18). NNR is not passing audio through. Note this synthetic input is
 noise-reduction friendly (the tone is removed as well), so it shows engagement, not speech quality.
+
+## Real G90 recordings (2026-12-10 evening, M4 Mac mini, Release build)
+
+Recordings are described in `Fixtures/NOTES.md`. Measured with `Spike/build/nnr-spike` and `Spike/make_ab.sh`.
+
+**Speed and delay** (every voice fixture): Standard rtf 0.100–0.102, Premium rtf 0.223–0.226, delay_frames 2456 (51 ms), create_ms ≈ 43–44.
+
+**Level change, after the first 5 s** (RMS out vs in):
+
+| Fixture | Model | Floor −15 dB | Floor −25 dB | Floor −40 dB |
+|---|---|---|---|---|
+| noise-only | Standard | −15.1 dB | −20.0 dB | −20.6 dB |
+| noise-only | Premium | −15.4 dB | −21.0 dB | −21.9 dB |
+| cw | Standard | −13.9 dB | −17.0 dB | −17.4 dB |
+| cw | Premium | −15.6 dB | −22.0 dB | −23.6 dB |
+
+So NNR removes 15–22 dB of real band noise, and, as expected for a voice model, it also removes CW (14–24 dB). The CW profile must keep it off.
+
+**Listening test:** A/B files are `Spike/out/<fixture>.m<model>.f<floor>.ab.wav` (8 s raw, then the same 8 s filtered, repeating; starts with raw). Owner's verdicts: *pending*.
+
+**Go criteria so far:** Standard rtf ≤ 0.25 ✔; delay ≤ 3840 frames ✔; owner prefers filtered on voice-strong and one weak fixture: *pending*; Standard not choppy: *pending*. Premium rtf 0.22 also fits; whether it is choppy is *pending*.

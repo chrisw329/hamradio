@@ -2,57 +2,58 @@
 
 Fill in at the radio. Command: `swift run radiomonitor-cli run` (add `--output "External Headphones"` for check 4). Also confirm the CLI needs no extra microphone prompt beyond the terminal's own.
 
-Date: 
-Mac / macOS: 
-Radio / Digirig: 
+Date: 2026-12-10 evening (PST), owner at the radio; Claude ran the commands.
+Mac / macOS: Mac mini M4, macOS 26.6. Release build of `radiomonitor-cli`; checks 1–4 on build 9561af9, checks 5–8 and 10 on e262261 (after the final-review fixes).
+Radio / Digirig: Xiegu G90 in U-D / L-D mode (needed for audio to reach the Digirig), AGC auto, preamp auto; Digirig "USB PnP Sound Device". Output: External Headphones jack → owner's speakers. Profile: Raw.
+No extra microphone prompt appeared for the CLI.
 
 ## 1. Radio on, `swift run radiomonitor-cli run`: audio is heard within 2 s and `state=running` is printed.
 
-Result: 
+Result: PASS (after two setup fixes)
 
-Notes: 
+Notes: At first the input peak was 0.002 (−54 dBFS) and nothing was audible; `sox` saw the same, so not the app. Causes: macOS had the Digirig's input volume at 0.0 (set to 0.6), and the G90 has to be in a digital mode (U-D/L-D) with AF volume up. Then input peak ≈0.4–0.5, audio heard, state=running.
 
 ## 2. Unplug the Digirig: `state=waitingForInput` within 2 s, no crash. Plug it back in: `state=running` within 5 s and audio returns.
 
-Result: 
+Result: PASS
 
-Notes: 
+Notes: Unplug → state=waitingForInput; replug same port → starting → running with no restart. 79 underruns counted during the unplug (expected).
 
 ## 3. Plug the Digirig into a different USB port and start again: it is found.
 
-Result: 
+Result: PASS
 
-Notes: 
+Notes: New port changed the UID (…1121000… → …1111000…); found by name and resumed. macOS reset the Digirig input volume to 0.0 on the new port (it still worked only because U-D line level is hot); set back to 0.6. Added to the Phase 4 plan: detect a zero input volume and offer to fix it.
 
 ## 4. Unplug the headphones (with `--output "External Headphones"`): `state=outputUnavailable`, and nothing plays from another output.
 
-Result: 
+Result: PASS
 
-Notes: 
+Notes: Speakers pulled from the jack → state=outputUnavailable; owner confirmed nothing played from the Mac's own speaker; plugged back → running. On build 9561af9 the delay then sat at 59 ms (playbackFill 2048, 207 overruns): the backlog ratchet the final fix wave (1024 bound + re-centre) addresses; checks 5–8 ran on the fixed build.
 
 ## 5. Start WSJT-X while monitoring: it still receives audio from the Digirig.
 
-Result: 
+Result: PASS
 
-Notes: 
+Notes: WSJT-X opened on the Digirig: waterfall active, monitor kept playing. Delay rose 27 → 43 ms while WSJT-X was open (playbackFill 1024–1280).
 
 ## 6. Set the Digirig to 44.1 kHz in Audio MIDI Setup and start: the device is set back to 48 kHz or the run fails with the 48 kHz message. Audio is never at the wrong pitch.
 
-Result: 
+Result: PASS (done as check 10, while running)
 
-Notes: 
+Notes: See check 10.
 
 ## 7. Leave it running 30 minutes and paste the stats lines.
 
-Result: 
+Result: PASS
 
-Notes: 
+Notes: 42 minutes (251 stats lines) after the last restart, including Claude retuning the G90 through flrig ~120 times for a CW scan: overruns 0, underruns unchanged at 328 (all from earlier events), captureFill 0, playbackFill 512–768.
 
 ## 8. Read `latencyMs` from the stats lines. Target: under 50 ms with no noise reduction. If over, record the breakdown (ring fills, device buffer sizes, device latencies).
 
-Result: 
+Result: PASS
 
-Notes: 
+Notes: latencyMs 27 (183 lines) or 32 (68 lines) across the 42 minutes; no trend. Under the 50 ms target.
 
 ## 9. While monitoring with `--output default`, change the Mac's sound output in System Settings: audio moves to the new output within 2 s.
 
@@ -62,9 +63,9 @@ Notes:
 
 ## 10. While monitoring, change the Digirig to 44.1 kHz in Audio MIDI Setup: the engine recovers to 48 kHz or shows a failure; audio is never at the wrong pitch.
 
-Result: 
+Result: PASS
 
-Notes: 
+Notes: Changed the Digirig to 44.1 kHz in Audio MIDI Setup while monitoring → state=reconnecting(attempt: 1) → engine set 48 kHz → running. Owner heard brief silence, then normal audio; never wrong pitch. Happened twice; recovered both times.
 
 ## 11. Pin the LG HDR WFHD display as output (`--output "LG HDR WFHD"`), then let the display sleep or switch its input: state goes to outputUnavailable within 1 s and recovers when the display returns.
 
@@ -76,6 +77,6 @@ Notes:
 
 Add a fill-driven resampler task before Phase 4 if check 7 shows any of: more than one dropout event (an underrun burst, or a burst of overruns from one re-centre) per 10 minutes; `playbackFill` or `captureFill` trending in one direction across the 30 minutes; `latencyMs` at the end more than 10 ms above its value at the start. Otherwise record "no drift correction needed".
 
-Decision: 
+Decision: no drift correction needed.
 
-Evidence: 
+Evidence: check 7 — no new dropouts in 42 minutes, fills flat, latencyMs 27–32 with no upward trend.
