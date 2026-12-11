@@ -74,7 +74,7 @@ Notes:
 
 ## Drift decision (Step 3)
 
-Add a fill-driven resampler task before Phase 4 if check 7 shows any of: more than one overrun or underrun per 10 minutes; `playbackFill` or `captureFill` trending in one direction across the 30 minutes; `latencyMs` at the end more than 10 ms above its value at the start. Otherwise record "no drift correction needed".
+Add a fill-driven resampler task before Phase 4 if check 7 shows any of: more than one dropout event (an underrun burst, or a burst of overruns from one re-centre) per 10 minutes; `playbackFill` or `captureFill` trending in one direction across the 30 minutes; `latencyMs` at the end more than 10 ms above its value at the start. Otherwise record "no drift correction needed".
 
 Decision: 
 

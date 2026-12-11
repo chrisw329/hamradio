@@ -606,6 +606,11 @@ Approach, the parts the signatures do not determine:
 
 ## Phase 3: Noise reduction in the chain (outline; plan in detail after the spike)
 
+- FIRST (required by final review, ruling R18): `raio_stop` must not block forever on a hung worker. Worker sets an atomic `worker_done` before returning; `raio_stop` waits up to ~250 ms, then joins, or on timeout detaches and marks the io poisoned (`raio_start` returns an error, `raio_destroy` leaks rather than frees). Test with a fake engine whose `process` never returns.
+- NR engine hand-off (final review I2): an atomic pending-engine slot the worker swaps in at block start, and an atomic retired-engine slot the control thread drains and destroys under the same FFTW lock used for creation (FFTW plan destruction is not thread-safe either). Installing the same engine twice is a use-after-free: forbid it. Crossfade on NR on/off and on compare, since NR adds a 2456-frame path delay.
+- Carry the Task 7 deferred tests: set_strength on change, destroy on swap, reset on re-enable, multi-writer, delay across the ring wrap.
+- Update the Task 12 watchdog/AudioIO text to the output/worker watchdog actually built (final fix wave).
+
 - Add a separate target that wraps the winning engine as an `rdsp_nr_engine`, keeping GPL code out of `RadioDSP`. For NNR: `rdsp_nr_engine *rdsp_nnr_create(int model_slot)`, built on `create_nnr` exactly as the spike did, with the build method (CMake static library or a package C target) chosen from what the spike learned.
 - Create the engine off the worker thread and hand it over with `rdsp_chain_set_nr_engine`. FFTW's planner is not thread-safe; hold one lock around creation.
 - `set_strength` maps 0…100 linearly onto a mask floor of −10…−50 dB.
@@ -621,6 +626,9 @@ Approach, the parts the signatures do not determine:
 - `MenuBarExtra` with `.menuBarExtraStyle(.window)`; the label view renders the icon for the current state; the panel and settings window are built from the approved designs.
 - Every state in spec section 6.4 has a panel view, including "Permission needed" with a button that opens System Settings.
 - Tests: `AppModel` against a fake engine (profile switch sends the right `rdsp_params`; editing a control updates the stored profile; hold-to-compare sets and clears `compare`).
+
+- Found in the first hardware test: macOS can leave the radio interface's input volume at 0 (it did on first use and again on a new USB port), which makes the radio silent while everything reports "Monitoring". The app reads `kAudioDevicePropertyVolumeScalar` (input scope) on the radio interface at start and on device changes; if it is 0 or very low, the panel says so and offers a one-click fix that sets it to 60%.
+- The G90 must be in U-D mode for receive audio to reach the Digirig; the first-run and "no audio" help text should say so.
 
 ## Phase 5: Finish (outline)
 
