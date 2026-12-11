@@ -6,10 +6,13 @@ Input: 30 s, 48 kHz mono, 1 kHz tone (vol 0.1) mixed with white noise (vol 0.01)
 
 | model | create_ms | delay_frames | rtf |
 |-------|-----------|--------------|--------|
-| 0 | 54.020 | 2456 | 0.41216 |
-| 1 | 54.300 | 2456 | 0.91212 |
+| 0 | 48.211 | 2456 | 0.11587 |
+| 1 | 45.101 | 2456 | 0.22948 |
 
-Notes: model 1 costs about 2.2x model 0 and runs at rtf 0.91, close to real-time on one core; the
+Release build (-O). The first numbers (rtf 0.412 / 0.912, create 54 ms) were from an unoptimised build
+(empty CMAKE_BUILD_TYPE) and should be disregarded.
+
+Notes: model 1 costs about 2x model 0 (rtf 0.23, well under real-time on one core); the
 measured loop is `xnnr` only. Delay is 2456 frames (about 51 ms) for both.
 
 ## Engaged check
