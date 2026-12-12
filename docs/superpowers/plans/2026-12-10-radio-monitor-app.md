@@ -646,6 +646,9 @@ Approach, the parts the signatures do not determine:
 - Persist settings and profiles; "Open at login" through `SMAppService.mainApp`, off by default; "Start monitoring when the app opens", off by default.
 - Install to `/Applications`; confirm the audio-input permission survives a rebuild.
 - A 24-hour soak test with at least one unplug and replug.
+- Clock drift (overnight CLI run 2026-12-11/12): 10 underruns in 15.4 hours, evenly spaced about 80 minutes apart, latency flat. Decide whether to add drift correction before the soak (`docs/engine-test-results.md`, "Overnight run").
+- Hand checks left from the Phase 4 run-through: open at login, dark mode (after the fix wave), the VoiceOver title, switching the Mac's sound output (including the Digirig becoming the Mac's output), and NR on/off and strength rows for the results table.
+- Deferred from the Phase 4 final review, for the owner: a notch frequency control (spec §10 says "on/off and frequency"; today it is fixed at 1000 Hz); whether ⌥-only and ⌃-only global shortcuts should be refused; a visible hint when the bypass shortcut fails to register at launch.
 - With the owner's go-ahead only: remove `~/bin/radio-monitor`, `~/Library/LaunchAgents/com.chris.radio-monitor.plist` and `/tmp/radio-monitor.launchd.log`.
 
 ## Later (not planned)
