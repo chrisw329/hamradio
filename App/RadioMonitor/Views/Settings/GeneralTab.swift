@@ -15,6 +15,10 @@ struct GeneralTab: View {
                         .foregroundStyle(PanelStyle.attention)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 20)
+                    if model.loginItemNeedsApproval {
+                        Button("Open Login Items…") { model.openLoginItemsSettings() }
+                            .padding(.leading, 20)
+                    }
                 }
             }
             Toggle("Start monitoring when the app opens", isOn: Binding(get: { model.settings.startOnLaunch },

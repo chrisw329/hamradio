@@ -5,18 +5,23 @@ import RadioEngine
 
 @MainActor
 final class FakeLoginItem: LoginItemControlling {
-    var isEnabled: Bool
+    var status: LoginItemStatus
     var failure: Error?
+    /// What the status becomes after a successful `setEnabled(true)`.
+    var statusAfterEnable: LoginItemStatus = .enabled
     private(set) var setCalls: [Bool] = []
+    private(set) var settingsOpened = 0
+    var isEnabled: Bool { status == .enabled }
     init(isEnabled: Bool = false, failure: Error? = nil) {
-        self.isEnabled = isEnabled
+        self.status = isEnabled ? .enabled : .notRegistered
         self.failure = failure
     }
     func setEnabled(_ on: Bool) throws {
         setCalls.append(on)
         if let failure { throw failure }
-        isEnabled = on
+        status = on ? statusAfterEnable : .notRegistered
     }
+    func openSystemSettings() { settingsOpened += 1 }
 }
 
 private struct LoginFailure: LocalizedError {
@@ -90,13 +95,72 @@ struct SettingsLogicTests {
             var s = SettingsStore(defaults: defaults).load()
             s.openAtLogin = true
             SettingsStore(defaults: defaults).save(s)
-            // Saved on, system off (the owner removed it in System Settings): off.
+            // Saved on, system off (the owner removed it in System Settings): off, and saved.
             let off = makeModel(defaults, loginItem: FakeLoginItem(isEnabled: false))
             #expect(off.settings.openAtLogin == false)
+            #expect(SettingsStore(defaults: defaults).load().openAtLogin == false)
             // Saved off, system on: on.
             let on = makeModel(defaults, loginItem: FakeLoginItem(isEnabled: true))
             #expect(on.settings.openAtLogin)
             #expect(SettingsStore(defaults: defaults).load().openAtLogin)
+        }
+    }
+
+    @Test func requiresApprovalShowsPrompt() {
+        withDefaults { defaults, _ in
+            let login = FakeLoginItem()
+            login.statusAfterEnable = .requiresApproval
+            let model = makeModel(defaults, loginItem: login)
+            model.setOpenAtLogin(true)
+            #expect(model.settings.openAtLogin == false)
+            #expect(SettingsStore(defaults: defaults).load().openAtLogin == false)
+            #expect(model.loginItemError == "Approve Radio Monitor in System Settings → General → Login Items")
+            #expect(model.loginItemNeedsApproval)
+            model.openLoginItemsSettings()
+            #expect(login.settingsOpened == 1)
+            // Approved later: the next try succeeds and the prompt goes away.
+            login.statusAfterEnable = .enabled
+            model.setOpenAtLogin(true)
+            #expect(model.settings.openAtLogin)
+            #expect(model.loginItemError == nil)
+            #expect(model.loginItemNeedsApproval == false)
+        }
+    }
+
+    @Test func launchWithRequiresApprovalIsOffWithMessage() {
+        withDefaults { defaults, _ in
+            var s = SettingsStore(defaults: defaults).load()
+            s.openAtLogin = true
+            SettingsStore(defaults: defaults).save(s)
+            let login = FakeLoginItem()
+            login.status = .requiresApproval
+            let model = makeModel(defaults, loginItem: login)
+            #expect(model.settings.openAtLogin == false)
+            #expect(model.loginItemNeedsApproval)
+            #expect(model.loginItemError == loginItemApprovalMessage)
+        }
+    }
+
+    @Test func profileNamesAreStoredTrimmed() {
+        withDefaults { defaults, _ in
+            let model = makeModel(defaults)
+            #expect(model.saveCurrentAsNew(name: "  Contest \n"))
+            #expect(model.settings.profiles.last?.name == "Contest")
+            #expect(model.settings.selectedProfileName == "Contest")
+            #expect(model.renameProfile("Contest", to: "  Net  "))
+            #expect(model.settings.profiles.last?.name == "Net")
+            #expect(model.settings.selectedProfileName == "Net")
+        }
+    }
+
+    @Test func deletingSelectedCustomProfileSelectsVoice() {
+        withDefaults { defaults, _ in
+            let model = makeModel(defaults)
+            model.selectProfile(named: "CW")
+            model.saveCurrentAsNew(name: "Mine")
+            #expect(model.settings.selectedProfileName == "Mine")
+            #expect(model.deleteProfile(named: "Mine"))
+            #expect(model.settings.selectedProfileName == "Voice")
         }
     }
 

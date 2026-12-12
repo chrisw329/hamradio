@@ -57,6 +57,9 @@ final class AppModel {
     /// Why the last "Open at login" change failed; shown under the toggle. Cleared by the next
     /// success.
     private(set) var loginItemError: String?
+    /// The system is waiting for the owner to approve the login item: Settings shows an
+    /// "Open Login Items…" button next to the message.
+    private(set) var loginItemNeedsApproval = false
 
     init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices(),
          loginItem: LoginItemControlling? = nil) {
@@ -67,7 +70,19 @@ final class AppModel {
         var loaded = store.load()
         loaded.repairProfiles()
         // The system is the truth for the login item: the owner can change it in System Settings.
-        if let loginItem { loaded.openAtLogin = loginItem.isEnabled }
+        var syncedLoginItem = false
+        if let loginItem {
+            let status = loginItem.status
+            if loaded.openAtLogin != (status == .enabled) {
+                loaded.openAtLogin = status == .enabled
+                syncedLoginItem = true
+            }
+            if status == .requiresApproval {
+                loginItemNeedsApproval = true
+                loginItemError = loginItemApprovalMessage
+            }
+        }
+        if syncedLoginItem { store.save(loaded) }
         settings = loaded
         state = engine.state
         nrStatus = engine.nrStatus
@@ -165,14 +180,25 @@ final class AppModel {
         if let loginItem {
             do {
                 try loginItem.setEnabled(on)
+                if on && loginItem.status == .requiresApproval {
+                    // Registered, but not active until the owner approves it: the toggle stays off.
+                    loginItemNeedsApproval = true
+                    loginItemError = loginItemApprovalMessage
+                    settings.openAtLogin = false
+                    return
+                }
+                loginItemNeedsApproval = false
                 loginItemError = nil
             } catch {
+                loginItemNeedsApproval = false
                 loginItemError = error.localizedDescription
                 return
             }
         }
         settings.openAtLogin = on
     }
+    /// The "Open Login Items…" button.
+    func openLoginItemsSettings() { loginItem?.openSystemSettings() }
     func setStartOnLaunch(_ on: Bool) { settings.startOnLaunch = on }
     func setBypassShortcut(_ shortcut: Shortcut) { settings.bypassShortcut = shortcut }
 

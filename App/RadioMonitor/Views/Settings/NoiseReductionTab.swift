@@ -18,7 +18,7 @@ struct NoiseReductionTab: View {
                 .pickerStyle(.radioGroup)
                 .labelsHidden()
             }
-            Text("WDSP neural noise reduction, trained on off-air HF noise. Voice only: it treats a steady carrier as noise, so it is off in CW and Raw. Works best with the G90's AGC set well above the noise floor.")
+            Text("WDSP neural noise reduction, trained on off-air HF noise. Voice only: it treats a steady carrier as noise, so it is off in CW, AM and Raw. Works best with the G90's AGC set well above the noise floor.")
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: 560, alignment: .leading)
