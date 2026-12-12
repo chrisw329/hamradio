@@ -222,6 +222,54 @@ struct AppModelTests {
         }
     }
 
+    @Test func retryRestartsEngine() throws {
+        try withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.setOn(true)
+            model.bypass = true
+            let before = engine.calls.count
+            model.retry()
+            #expect(Array(engine.calls.dropFirst(before)) == [.stop, .setParams, .start])
+            #expect(model.isOn)
+            #expect(model.bypass)                       // a retry is not a stop
+            let p = try #require(engine.lastParams)
+            #expect(p.compare == 1)
+        }
+    }
+
+    @Test func retryWhileOffDoesNothing() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            let before = engine.calls
+            model.retry()
+            #expect(engine.calls == before)
+            #expect(model.isOn == false)
+        }
+    }
+
+    @Test func statusFollowsModel() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            #expect(model.iconForm == .off)
+            #expect(model.statusLine.word == "Off")
+            model.setOn(true)
+            #expect(model.iconForm == .starting)        // engine has not reported yet
+            engine.onStateChange?(.running)
+            engine.onNRStatusChange?(.ready(.standard))
+            #expect(model.iconForm == .monitoringNROn)
+            #expect(model.statusLine.detail.hasPrefix("NNR Standard · "))
+            model.bypass = true
+            #expect(model.iconForm == .monitoringNROff)
+            model.selectProfile(named: "CW")
+            model.bypass = false
+            #expect(model.iconForm == .monitoringNROff)
+            #expect(model.statusLine.detail.hasPrefix("Noise reduction off · "))
+            engine.onStateChange?(.waitingForInput)
+            #expect(model.iconForm == .attention)
+            #expect(model.statusLine.detail.hasPrefix("USB PnP Sound Device isn’t connected."))
+        }
+    }
+
     @Test func settersSaveAndApply() {
         withDefaults { defaults, _ in
             let (model, engine) = makeModel(defaults)

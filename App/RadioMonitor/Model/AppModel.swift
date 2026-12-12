@@ -144,6 +144,31 @@ final class AppModel {
         isOn = on
     }
 
+    /// Restarts the engine with the current params (the panel's "Try now"). Does nothing
+    /// while off. Unlike turning off and on again, it keeps bypass.
+    func retry() {
+        guard isOn else { return }
+        engine.stop()
+        pushParams()
+        engine.start()
+    }
+
+    // MARK: - Presentation
+
+    /// The menu-bar icon's drawing for the current state.
+    var iconForm: IconForm {
+        RadioMonitor.iconForm(state: effectiveState(state, isOn: isOn),
+                              nrActive: nrActive(nrStatus: nrStatus, nrOn: currentProfile.nrOn),
+                              bypass: bypass)
+    }
+
+    /// The panel's status marker, words and action for the current state.
+    var statusLine: StatusLine {
+        RadioMonitor.statusLine(state: state, isOn: isOn, nrStatus: nrStatus, nrOn: currentProfile.nrOn,
+                                bypass: bypass, latencyMs: latencyMs,
+                                inputName: settings.input?.name ?? "")
+    }
+
     /// Reads levels and latency from the engine. The panel calls this on a 100 ms timer while
     /// it is open; nothing else should call `engine.stats()`, whose block times reset per call.
     func refreshMeters() {

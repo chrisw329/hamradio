@@ -20,18 +20,29 @@ struct RadioMonitorApp: App {
     }
 
     var body: some Scene {
-        MenuBarExtra("Radio Monitor", systemImage: "antenna.radiowaves.left.and.right") {
+        MenuBarExtra {
             if let model {
                 PlaceholderPanel(model: model)
             } else {
                 Text("Radio Monitor")
             }
+        } label: {
+            MenuBarLabel(model: model)
         }
         .menuBarExtraStyle(.window)
 
         Settings {
             EmptyView()
         }
+    }
+}
+
+/// The menu-bar icon, following the model. Off when there is no model (the test host).
+private struct MenuBarLabel: View {
+    let model: AppModel?
+
+    var body: some View {
+        MenuBarIcon(form: model?.iconForm ?? .off)     // read here so the label observes it
     }
 }
 
