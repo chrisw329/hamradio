@@ -47,3 +47,20 @@ So NNR removes 15–22 dB of real band noise, and, as expected for a voice model
 **Go criteria so far:** Standard rtf ≤ 0.25 ✔; delay ≤ 3840 frames ✔; owner prefers filtered on voice-strong and one weak fixture ✔; Standard not choppy ✔ (none reported). Premium rtf 0.22 also fits and was preferred.
 
 **Decision: GO.** NNR goes into the app. Default model: Premium; Standard stays selectable as the lighter option. NR stays off in the CW profile (it removes 14–24 dB of CW).
+
+## Live engine
+
+`rdsp_nnr_create` (Sources/RadioNNR), WDSP built in the package at `-O3`, measured by the
+`NNRTiming` suite in a debug test build (`swift test --no-parallel --filter NNRTiming`), M4 Mac
+mini, 10 s of white noise at 0.1, blocks of 256 frames, strength 38 (floor −25.2 dB). Three runs:
+
+| | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| Standard rtf | 0.100 | 0.099 | 0.099 |
+| Premium rtf | 0.218 | 0.219 | 0.220 |
+| Premium `process`, max | 3.710 ms | 3.631 ms | 3.668 ms |
+| Premium `process`, mean | 1.167 ms | 1.167 ms | 1.172 ms |
+
+A block of 256 frames lasts 5.33 ms; the bound is 8 ms for the slowest Premium block. The
+worst block is about 3× the mean, consistent with the Premium model's hop (256 samples at
+the 16 kHz network rate = 768 frames at 48 kHz): the network runs on roughly every third block.
