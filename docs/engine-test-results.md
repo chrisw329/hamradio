@@ -69,9 +69,9 @@ Notes: Changed the Digirig to 44.1 kHz in Audio MIDI Setup while monitoring → 
 
 ## 11. Pin the LG HDR WFHD display as output (`--output "LG HDR WFHD"`), then let the display sleep or switch its input: state goes to outputUnavailable within 1 s and recovers when the display returns.
 
-Result: 
+Result: SKIPPED
 
-Notes: 
+Notes: The LG display has only a headphone jack, no speakers; owner chose to skip for now (2026-12-11). Pinned-device loss is already covered by check 4 (speakers unplugged → outputUnavailable → resumes).
 
 ## Drift decision (Step 3)
 

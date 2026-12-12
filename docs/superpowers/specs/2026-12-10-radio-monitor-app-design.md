@@ -177,7 +177,7 @@ These are forced by the engineering and each needs a visible form.
 ### 6.5 Behaviour decisions (my calls)
 
 - The app opens in the Off state. "Open at login" and "Start monitoring when the app opens" are settings, both off by default, since the owner asked that the old job not start by itself.
-- Output device: see the open decision in section 9. When following the Mac's sound output, a change of that output while monitoring moves the audio to the new one.
+- Output device: follow the Mac's sound output by default (decided, section 9). When following the Mac's sound output, a change of that output while monitoring moves the audio to the new one.
 - The radio interface itself is never an output. The Digirig's two output channels are the radio's transmit audio, so it is left out of the output picker, and if the Mac's sound output is set to it the app shows "Output not available" with that reason.
 - A dead input shows "Reconnecting" until audio is actually arriving again; it does not flicker back to "Monitoring" on each retry.
 - Clicking the icon opens the panel; the on/off switch is the first control in it. That is two clicks to start or stop. One-click toggling would need the older `NSStatusItem` API; the design pass can ask for it if it matters.
@@ -220,7 +220,7 @@ Prerequisites not yet on this Mac (nothing was installed while planning): `fftw`
 ## 9. Decisions that are the owner's
 
 1. **Licence. Decided 2026-12-10: yes.** The project is GPL-3.0-or-later, kept in a private GitHub repository for now.
-2. **Default output.** Recommended: follow whatever the Mac's sound output is set to, with a picker to pin a specific device. The old job always used the headphone jack. If a pinned device disappears, the app waits and says so; it does not switch to another output by itself.
+2. **Default output.** *Decided by the owner 2026-12-11: follow the Mac's sound output.* Follow whatever the Mac's sound output is set to, with a picker to pin a specific device. The old job always used the headphone jack. If a pinned device disappears, the app waits and says so; it does not switch to another output by itself.
 
 ## 10. Design brief (for the design pass)
 
