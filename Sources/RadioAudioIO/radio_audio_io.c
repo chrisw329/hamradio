@@ -24,6 +24,7 @@
 #define RAIO_PLAYBACK_MAX 1024   /* playback fill above this starts discarding produced blocks */
 #define RAIO_PREFILL      512    /* frames of silence queued before output starts; playback target */
 #define RAIO_IO_BUFFER    256    /* requested device I/O buffer, frames */
+#define RAIO_STOP_WAIT_NS 250000000LL   /* raio_stop waits this long for the worker before giving up */
 
 /* Ownership: the rings and the chain belong to the caller. Control functions
    run on one control thread; the input callback (CoreAudio input thread), the
@@ -35,7 +36,10 @@
    The control thread touches a ring (drain, prefill) only in raio_start after
    raio_stop has disposed both units and joined the worker, i.e. while both
    sides are quiescent; AudioComponentInstanceDispose and pthread_join order
-   those accesses after the last callback/worker access. */
+   those accesses after the last callback/worker access. A worker that does
+   not finish within RAIO_STOP_WAIT_NS is detached instead and the io is
+   poisoned: raio_start returns before touching anything, and neither the io
+   nor the rings and chain are ever freed, since that worker may still run. */
 struct raio {
     rdsp_ring  *capture, *playback;
     rdsp_chain *chain;
@@ -44,7 +48,12 @@ struct raio {
     pthread_t worker;
     int       worker_started;         /* control thread only */
     int       latency_frames;         /* control thread only */
+    int       poisoned;               /* control thread only; set once, never cleared */
     atomic_bool worker_run;
+    /* Set by the worker as its very last action (release); cleared by the
+       control thread before each pthread_create. raio_stop polls it so that
+       it only joins a worker that is known to be finishing. */
+    atomic_bool worker_done;
     /* Set by the first successful input callback of a run, cleared by
        raio_stop_input after the input unit is disposed. Until it is set the
        output plays silence without touching the playback ring (so the
@@ -196,6 +205,7 @@ static void *worker_main(void *arg)
         if (discarding || rdsp_ring_write(io->playback, blk, RDSP_BLOCK) < RDSP_BLOCK)
             atomic_fetch_add_explicit(&io->overruns, 1, memory_order_relaxed);
     }
+    atomic_store_explicit(&io->worker_done, true, memory_order_release);
     return NULL;
 }
 
@@ -367,6 +377,7 @@ raio *raio_create(rdsp_ring *capture, rdsp_ring *playback, rdsp_chain *chain)
     io->playback = playback;
     io->chain = chain;
     atomic_init(&io->worker_run, false);
+    atomic_init(&io->worker_done, false);
     atomic_init(&io->audio_flowing, false);
     atomic_init(&io->in_callbacks, 0);
     atomic_init(&io->out_callbacks, 0);
@@ -382,6 +393,7 @@ void raio_destroy(raio *io)
 {
     if (!io) return;
     raio_stop(io);
+    if (io->poisoned) return;   /* the hung worker may still use io: leak it */
     free(io);
 }
 
@@ -393,21 +405,70 @@ void raio_stop_input(raio *io)
     atomic_store_explicit(&io->audio_flowing, false, memory_order_relaxed);
 }
 
+static long long now_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (long long)t.tv_sec * 1000000000LL + t.tv_nsec;
+}
+
 void raio_stop(raio *io)
 {
     raio_stop_input(io);
     dispose_unit(&io->out_unit);
     if (io->worker_started) {
         atomic_store_explicit(&io->worker_run, false, memory_order_release);
-        pthread_join(io->worker, NULL);
+        const struct timespec nap = { 0, 1000000 };   /* 1 ms */
+        const long long deadline = now_ns() + RAIO_STOP_WAIT_NS;
+        bool done;
+        while (!(done = atomic_load_explicit(&io->worker_done, memory_order_acquire)) && now_ns() < deadline)
+            nanosleep(&nap, NULL);
+        if (done) {
+            pthread_join(io->worker, NULL);
+        } else {
+            /* Hung (e.g. inside a noise-reduction engine): never wait on it again. */
+            pthread_detach(io->worker);
+            io->poisoned = 1;
+            os_log_error(OS_LOG_DEFAULT, "radio_audio_io: worker did not stop within 250 ms; detached, io poisoned");
+        }
         io->worker_started = 0;
     }
     io->latency_frames = 0;
 }
 
+int raio_is_poisoned(const raio *io) { return io->poisoned; }
+
+/* Clears worker_done, sets worker_run and starts the worker. Returns the pthread_create result. */
+static int start_worker(raio *io)
+{
+    pthread_attr_t attr;
+    pthread_attr_init(&attr);
+    pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
+    atomic_store_explicit(&io->worker_done, false, memory_order_relaxed);
+    atomic_store_explicit(&io->worker_run, true, memory_order_release);
+    int rc = pthread_create(&io->worker, &attr, worker_main, io);
+    pthread_attr_destroy(&attr);
+    if (rc == 0) io->worker_started = 1;
+    else atomic_store_explicit(&io->worker_run, false, memory_order_relaxed);
+    return rc;
+}
+
+int raio_test_start_worker(raio *io)
+{
+    if (io->poisoned) return RAIO_ERR_HUNG;
+    raio_stop(io);
+    if (io->poisoned) return RAIO_ERR_HUNG;
+    atomic_store_explicit(&io->audio_flowing, true, memory_order_relaxed);
+    int rc = start_worker(io);
+    if (rc != 0) atomic_store_explicit(&io->audio_flowing, false, memory_order_relaxed);
+    return rc;
+}
+
 int raio_start(raio *io, unsigned int input_device_id, unsigned int output_device_id)
 {
+    if (io->poisoned) return RAIO_ERR_HUNG;   /* first: a hung worker may still use the rings */
     raio_stop(io);
+    if (io->poisoned) return RAIO_ERR_HUNG;   /* this stop found the hang */
 
     /* Both sides are quiescent now (see struct comment): empty the rings. */
     rdsp_ring_drop(io->capture, rdsp_ring_fill(io->capture));
@@ -427,14 +488,7 @@ int raio_start(raio *io, unsigned int input_device_id, unsigned int output_devic
     static const float silence[RAIO_PREFILL];
     rdsp_ring_write(io->playback, silence, RAIO_PREFILL);
 
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
-    atomic_store_explicit(&io->worker_run, true, memory_order_release);
-    int rc = pthread_create(&io->worker, &attr, worker_main, io);
-    pthread_attr_destroy(&attr);
-    if (rc != 0) { st = kAudioHardwareUnspecifiedError; goto fail; }
-    io->worker_started = 1;
+    if (start_worker(io) != 0) { st = kAudioHardwareUnspecifiedError; goto fail; }
 
     if ((st = AudioOutputUnitStart(io->out_unit)) != noErr) goto fail;
     if ((st = AudioOutputUnitStart(io->in_unit)) != noErr) goto fail;

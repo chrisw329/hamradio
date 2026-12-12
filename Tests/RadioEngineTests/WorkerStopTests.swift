@@ -1,0 +1,97 @@
+import Testing
+import Foundation
+import Synchronization
+import RadioAudioIO
+import RadioDSP
+
+/// The fake engine's gate. File-level and never freed: a hung worker keeps calling into it
+/// after the test that started it has returned.
+private final class HangGate: Sendable {
+    let entered = Atomic<Bool>(false)
+    let released = Atomic<Bool>(false)
+}
+
+private let hangGate = HangGate()
+
+/// A noise-reduction engine whose `process` spins until `hangGate.released` is set.
+private func hangingEngine() -> rdsp_nr_engine {
+    rdsp_nr_engine(
+        state: nil,
+        latency_frames: nil,
+        set_strength: nil,
+        process: { _, _, out in
+            hangGate.entered.store(true, ordering: .releasing)
+            while !hangGate.released.load(ordering: .acquiring) { usleep(1000) }
+            for i in 0..<Int(RDSP_BLOCK) { out![i] = 0 }
+        },
+        reset: nil,
+        destroy: nil
+    )
+}
+
+/// Polls `condition` every millisecond for up to `timeout` seconds.
+private func waitUntil(timeout: Double, _ condition: () -> Bool) -> Bool {
+    let deadline = Date().addingTimeInterval(timeout)
+    while Date() < deadline {
+        if condition() { return true }
+        usleep(1000)
+    }
+    return condition()
+}
+
+private func seconds(_ d: Duration) -> Double {
+    Double(d.components.seconds) + Double(d.components.attoseconds) * 1e-18
+}
+
+private let ringFrames: Int32 = 8192
+
+/// The real `raio` worker with rings and a chain made here; no audio units are started.
+@Suite(.serialized) struct WorkerStopTests {
+    @Test func hungWorkerStopIsBounded() {
+        // Never destroyed: the hung worker still uses the io, the chain and both rings.
+        let capture = rdsp_ring_create(ringFrames)!
+        let playback = rdsp_ring_create(ringFrames)!
+        let chain = rdsp_chain_create()!
+        var p = rdsp_params_default()
+        p.nr_on = 1
+        rdsp_chain_set_params(chain, &p)
+        var e = hangingEngine()
+        rdsp_chain_set_nr_engine(chain, &e)   // before the worker starts
+        let io = raio_create(capture, playback, chain)!
+        defer { hangGate.released.store(true, ordering: .releasing) }
+
+        #expect(raio_test_start_worker(io) == 0)
+        let block = [Float](repeating: 0.1, count: Int(RDSP_BLOCK))
+        #expect(rdsp_ring_write(capture, block, RDSP_BLOCK) == RDSP_BLOCK)
+        let entered = waitUntil(timeout: 2) { hangGate.entered.load(ordering: .acquiring) }
+        #expect(entered)
+        guard entered else { return }
+
+        let elapsed = ContinuousClock().measure { raio_stop(io) }
+        #expect(seconds(elapsed) < 0.6)
+        #expect(raio_is_poisoned(io) == 1)
+        #expect(raio_start(io, 0, 0) == RAIO_ERR_HUNG)
+    }
+
+    @Test func normalWorkerStopsCleanly() {
+        let capture = rdsp_ring_create(ringFrames)!
+        let playback = rdsp_ring_create(ringFrames)!
+        let chain = rdsp_chain_create()!
+        defer {
+            rdsp_chain_destroy(chain)
+            rdsp_ring_destroy(capture)
+            rdsp_ring_destroy(playback)
+        }
+        let io = raio_create(capture, playback, chain)!
+
+        #expect(raio_test_start_worker(io) == 0)
+        let audio = [Float](repeating: 0.1, count: 1024)
+        #expect(rdsp_ring_write(capture, audio, 1024) == 1024)
+        #expect(waitUntil(timeout: 2) { raio_blocks_processed(io) >= 4 })
+
+        let elapsed = ContinuousClock().measure { raio_stop(io) }
+        #expect(seconds(elapsed) < 0.3)
+        #expect(raio_is_poisoned(io) == 0)
+        raio_destroy(io)
+    }
+}

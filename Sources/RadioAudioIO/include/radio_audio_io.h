@@ -15,10 +15,11 @@ extern "C" {
    Audio is mono float32 at RDSP_RATE. The two render callbacks only render,
    copy and count: no allocation, locks, logging or Objective-C/Swift.
 
-   Threads: create, destroy, start, stop, stop_input and device_latency_frames
-   must be called from one control thread (the engine's main actor). The
-   counters and peaks may be read from any thread. The rings and the chain are
-   owned by the caller and must outlive the raio. */
+   Threads: create, destroy, start, stop, stop_input, is_poisoned,
+   test_start_worker and device_latency_frames must be called from one
+   control thread (the engine's main actor). The counters and peaks may be
+   read from any thread. The rings and the chain are owned by the caller and
+   must outlive the raio. */
 
 /* From radiodsp.h (repeated typedefs are valid C11). Not included here: the
    build's generated module map names that header "RadioDSP.h", and including
@@ -27,21 +28,35 @@ typedef struct rdsp_ring rdsp_ring;
 typedef struct rdsp_chain rdsp_chain;
 
 #define RAIO_ERR_RATE (-1)   /* input device could not be set to 48 kHz */
+#define RAIO_ERR_HUNG (-2)   /* raio_start on a poisoned io (see raio_stop) */
 
 typedef struct raio raio;
 
 /* Returns NULL on allocation failure. */
 raio *raio_create(rdsp_ring *capture, rdsp_ring *playback, rdsp_chain *chain);
-/* Stops everything first. NULL is ignored. */
+/* Stops everything first. NULL is ignored. On a poisoned io (also one that
+   this stop poisons) it returns without freeing anything: the hung worker may
+   still touch the io, and the caller must leak the rings and the chain too. */
 void  raio_destroy(raio *io);
 /* Always a full restart: stops anything still running, empties both rings,
    pre-fills the playback ring with 512 frames of silence, then starts the
    worker, the output unit and the input unit.
-   Returns 0, RAIO_ERR_RATE, or the failing OSStatus (everything is stopped
-   again on failure). */
+   Returns 0, RAIO_ERR_RATE, RAIO_ERR_HUNG (poisoned io: nothing is touched),
+   or the failing OSStatus (everything is stopped again on failure). */
 int   raio_start(raio *io, unsigned int input_device_id, unsigned int output_device_id);
-/* Stops both units and joins the worker. Idempotent. */
+/* Stops both units, then tells the worker to stop and waits up to 250 ms for
+   it to finish its current block. If it does, joins it. If not (hung inside
+   the chain, e.g. in a noise-reduction engine), detaches it and marks the io
+   poisoned: raio_start then fails with RAIO_ERR_HUNG and raio_destroy frees
+   nothing. Idempotent. */
 void  raio_stop(raio *io);
+/* Nonzero once raio_stop has given up on a hung worker; never cleared. */
+int   raio_is_poisoned(const raio *io);
+/* Tests only. Starts the worker alone (no audio units, rings untouched) with
+   audio already flowing, so it processes whatever is written to the capture
+   ring. Stop it with raio_stop. Returns 0, an errno from pthread_create, or
+   RAIO_ERR_HUNG on a poisoned io. */
+int   raio_test_start_worker(raio *io);
 /* Stops only the input unit; output and worker keep running (silence). */
 void  raio_stop_input(raio *io);
 

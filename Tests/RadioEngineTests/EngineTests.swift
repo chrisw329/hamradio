@@ -240,6 +240,13 @@ private struct Rig {
         #expect(r.engine.state == .failed(reason: "The radio interface must run at 48 kHz"))
     }
 
+    @Test func hungStartFails() async {
+        let r = Rig()
+        r.io.startResult = -2
+        await r.start()
+        #expect(r.engine.state == .failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor."))
+    }
+
     @Test func setOutputWhileRunningRestarts() async {
         let r = Rig()
         await r.startRunning()

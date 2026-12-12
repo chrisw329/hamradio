@@ -4,7 +4,8 @@ import RadioDSP
 /// The live audio path as the engine sees it. `CoreAudioIO` is the real one; tests use a fake.
 /// All members are called from the engine's main actor.
 protocol AudioIO: AnyObject {
-    /// A full restart on the two devices. Returns 0, `RAIO_ERR_RATE` (-1) or an OSStatus.
+    /// A full restart on the two devices. Returns 0, `RAIO_ERR_RATE` (-1), `RAIO_ERR_HUNG` (-2:
+    /// an earlier stop gave up on a hung worker; nothing can start again) or an OSStatus.
     func start(inputID: UInt32, outputID: UInt32) -> Int32
     func stop()
     func stopInput()
@@ -60,7 +61,11 @@ final class CoreAudioIO: AudioIO {
     }
 
     deinit {
-        raio_destroy(io)            // stops the units and joins the worker first
+        raio_stop(io)
+        // A worker hung inside the chain may still touch the io, the chain and both rings:
+        // leak them all rather than free memory under it.
+        guard raio_is_poisoned(io) == 0 else { return }
+        raio_destroy(io)
         rdsp_chain_destroy(chain)
         rdsp_ring_destroy(capture)
         rdsp_ring_destroy(playback)

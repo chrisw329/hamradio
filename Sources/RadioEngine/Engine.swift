@@ -19,6 +19,7 @@ import RadioDSP
 
     static let rateFailureReason = "The radio interface must run at 48 kHz"
     static let workerStallReason = "Audio processing stopped"
+    static let hungReason = "Audio processing stopped responding. Quit and reopen Radio Monitor."
     private static let log = Logger(subsystem: "com.chris.RadioMonitor", category: "engine")
     private static let startTicks = 4     // 1 s for input and output callbacks to arrive after a start
     private static let stallTicks = 2     // 500 ms without progress while running
@@ -298,8 +299,12 @@ import RadioDSP
         } else {
             inUse = nil
             watch = .idle
-            feed(.ioFailed(reason: status == RAIO_ERR_RATE ? Self.rateFailureReason
-                                                           : "Audio device error (OSStatus \(status))"))
+            let reason = switch status {
+            case RAIO_ERR_RATE: Self.rateFailureReason
+            case RAIO_ERR_HUNG: Self.hungReason
+            default: "Audio device error (OSStatus \(status))"
+            }
+            feed(.ioFailed(reason: reason))
         }
     }
 
