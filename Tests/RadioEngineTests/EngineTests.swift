@@ -41,6 +41,11 @@ final class FakeIO: AudioIO {
     func stats() -> EngineStats {
         EngineStats(captureFill: 256, playbackFill: 512, overruns: 1, underruns: 2, latencyMs: 16)
     }
+    var blockTimeTakes = 0
+    func takeBlockTimes() -> (maxUs: Int, meanUs: Int) {
+        blockTimeTakes += 1
+        return (4000, 1500)
+    }
     func offerNREngine(_ e: EngineBox) -> EngineBox? {
         offers.append(e)
         defer { pending = e }
@@ -508,5 +513,19 @@ struct Rig {
         }
         #expect(r.engine.state == .waitingForInput)
         #expect(r.io.stopInputCount == 1)
+    }
+
+    @Test func statsLogLeavesBlockTimesToStats() async {
+        let r = Rig()
+        await r.startRunning()
+        for _ in 0..<80 {   // two of the engine's own 10 s stats logs
+            r.io.deliver()
+            r.engine.watchdogTick()
+        }
+        #expect(r.engine.state == .running)
+        #expect(r.io.blockTimeTakes == 0)
+        let s = r.engine.stats()
+        #expect(s.blockMaxUs == 4000 && s.blockMeanUs == 1500)
+        #expect(r.io.blockTimeTakes == 1)
     }
 }

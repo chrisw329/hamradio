@@ -15,6 +15,11 @@ extern "C" {
    Audio is mono float32 at RDSP_RATE. The two render callbacks only render,
    copy and count: no allocation, locks, logging or Objective-C/Swift.
 
+   The worker is a real-time thread: it sets a Mach time-constraint policy for
+   one 256-frame block at 48 kHz and joins the output device's I/O workgroup
+   (both on itself, leaving the workgroup before it returns). A failure of
+   either is logged once per io from the control thread and is not fatal.
+
    Threads: create, destroy, start, stop, stop_input, is_poisoned,
    test_start_worker and device_latency_frames must be called from one
    control thread (the engine's main actor). The counters and peaks may be
@@ -54,7 +59,7 @@ void  raio_stop(raio *io);
 int   raio_is_poisoned(const raio *io);
 /* Tests only. Starts the worker alone (no audio units, rings untouched) with
    audio already flowing, so it processes whatever is written to the capture
-   ring. Stop it with raio_stop. Returns 0, an errno from pthread_create, or
+   ring. No output device, so the worker joins no workgroup. Stop it with raio_stop. Returns 0, an errno from pthread_create, or
    RAIO_ERR_HUNG on a poisoned io. */
 int   raio_test_start_worker(raio *io);
 /* Stops only the input unit; output and worker keep running (silence). */

@@ -18,7 +18,11 @@ protocol AudioIO: AnyObject {
     func setParams(_ p: rdsp_params)
     /// Peaks since the previous call.
     func levels() -> (input: Float, output: Float)
+    /// Leaves `blockMaxUs` and `blockMeanUs` at 0 (see `takeBlockTimes`); reads nothing destructively.
     func stats() -> EngineStats
+    /// The worker's longest and mean time in the filter chain per block since the previous call,
+    /// in microseconds (0 when no block ran). Reads and resets.
+    func takeBlockTimes() -> (maxUs: Int, meanUs: Int)
     /// True once a stop gave up on a hung worker; nothing can start again.
     var isPoisoned: Bool { get }
     /// Hands `e` to the chain, which owns it from now on (only ever offer freshly created
@@ -34,8 +38,8 @@ public struct EngineStats: Equatable, Sendable {
     public var captureFill: Int, playbackFill: Int
     public var overruns: UInt64, underruns: UInt64
     public var latencyMs: Int
-    /// The worker's time in the filter chain per block since the previous `stats()`, in
-    /// microseconds: the longest block and the mean (0 when no block ran).
+    /// The worker's time in the filter chain per block, in microseconds: the longest block and
+    /// the mean (0 when no block ran), since the previous `Engine.stats()` call.
     public var blockMaxUs: Int, blockMeanUs: Int
 
     public init(captureFill: Int, playbackFill: Int, overruns: UInt64, underruns: UInt64, latencyMs: Int,
@@ -118,12 +122,15 @@ final class CoreAudioIO: AudioIO {
         let playbackFill = Int(rdsp_ring_fill(playback))
         let frames = captureFill + playbackFill + Int(rdsp_chain_latency_frames(chain))
             + Int(raio_device_latency_frames(io))
-        var blockMaxUs: Int32 = 0, blockMeanUs: Int32 = 0
-        raio_block_time_us(io, &blockMaxUs, &blockMeanUs)
         return EngineStats(captureFill: captureFill, playbackFill: playbackFill,
                            overruns: UInt64(raio_capture_overruns(io)),
                            underruns: UInt64(raio_playback_underruns(io)),
-                           latencyMs: Int((Double(frames) * 1000 / Double(RDSP_RATE)).rounded()),
-                           blockMaxUs: Int(blockMaxUs), blockMeanUs: Int(blockMeanUs))
+                           latencyMs: Int((Double(frames) * 1000 / Double(RDSP_RATE)).rounded()))
+    }
+
+    func takeBlockTimes() -> (maxUs: Int, meanUs: Int) {
+        var maxUs: Int32 = 0, meanUs: Int32 = 0
+        raio_block_time_us(io, &maxUs, &meanUs)
+        return (Int(maxUs), Int(meanUs))
     }
 }

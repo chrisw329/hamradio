@@ -665,7 +665,6 @@ float raio_output_peak(raio *io) { return peak_take(&io->out_peak); }
 
 int raio_device_latency_frames(const raio *io) { return io->latency_frames; }
 
-
 void raio_block_time_us(raio *io, int *max_us, int *mean_us)
 {
     /* Three separate exchanges: a block finishing in between can land its

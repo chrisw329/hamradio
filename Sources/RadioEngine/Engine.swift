@@ -143,7 +143,13 @@ import RadioDSP
 
     public func setParams(_ p: rdsp_params) { io.setParams(p) }
     public func levels() -> (input: Float, output: Float) { io.levels() }
-    public func stats() -> EngineStats { io.stats() }
+    /// The block times (`blockMaxUs`, `blockMeanUs`) cover the time since the previous call, so
+    /// call this from one periodic place only. The engine's own stats log does not take them.
+    public func stats() -> EngineStats {
+        var s = io.stats()
+        (s.blockMaxUs, s.blockMeanUs) = io.takeBlockTimes()
+        return s
+    }
 
     // MARK: - Watchdog
 
