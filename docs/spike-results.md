@@ -38,6 +38,12 @@ Recordings are described in `Fixtures/NOTES.md`. Measured with `Spike/build/nnr-
 
 So NNR removes 15–22 dB of real band noise, and, as expected for a voice model, it also removes CW (14–24 dB). The CW profile must keep it off.
 
-**Listening test:** A/B files are `Spike/out/<fixture>.m<model>.f<floor>.ab.wav` (8 s raw, then the same 8 s filtered, repeating; starts with raw). Owner's verdicts: *pending*.
+**Listening test:** A/B files are `Spike/out/<fixture>.m<model>.f<floor>.ab.wav` (8 s raw, then the same 8 s filtered, repeating; starts with raw). Owner's verdicts (2026-12-11, guided tour `Spike/out/tour.wav`, floor −25 dB, on the station speakers):
+- voice-strong (3.808 L-D): filtered **much better**.
+- voice-weak (14.243 U-D): filtered **better** ("great").
+- voice-weak-rfgain (3.729, RF 30): no separate verdict given.
+- Standard vs Premium, head-to-head on voice-weak (`Spike/out/h2h_weak.wav`): **Premium preferred**. No choppiness reported for either.
 
-**Go criteria so far:** Standard rtf ≤ 0.25 ✔; delay ≤ 3840 frames ✔; owner prefers filtered on voice-strong and one weak fixture: *pending*; Standard not choppy: *pending*. Premium rtf 0.22 also fits; whether it is choppy is *pending*.
+**Go criteria so far:** Standard rtf ≤ 0.25 ✔; delay ≤ 3840 frames ✔; owner prefers filtered on voice-strong and one weak fixture ✔; Standard not choppy ✔ (none reported). Premium rtf 0.22 also fits and was preferred.
+
+**Decision: GO.** NNR goes into the app. Default model: Premium; Standard stays selectable as the lighter option. NR stays off in the CW profile (it removes 14–24 dB of CW).
