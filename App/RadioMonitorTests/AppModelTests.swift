@@ -1,0 +1,200 @@
+import Foundation
+import Testing
+import RadioDSP
+import RadioEngine
+@testable import RadioMonitor
+
+@MainActor
+struct AppModelTests {
+    private func makeModel(_ defaults: UserDefaults, engine: FakeEngine = FakeEngine()) -> (AppModel, FakeEngine) {
+        (AppModel(engine: engine, store: SettingsStore(defaults: defaults)), engine)
+    }
+
+    @Test func startsOff() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            #expect(model.isOn == false)
+            #expect(model.state == .off)
+            #expect(engine.calls.contains(.start) == false)
+        }
+    }
+
+    @Test func setOnStartsEngineWithParams() throws {
+        try withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.setOn(true)
+            #expect(model.isOn)
+            let startAt = try #require(engine.calls.firstIndex(of: .start))
+            let paramsAt = try #require(engine.calls.firstIndex(of: .setParams))
+            #expect(paramsAt < startAt)
+            let p = try #require(engine.lastParams)
+            #expect(p.compare == 0)
+            #expect(p.input_gain_db == 0)
+            #expect(p.nr_on == 1)          // Voice is the default profile
+
+            model.setOn(false)
+            #expect(model.isOn == false)
+            #expect(engine.calls.last == .stop)
+        }
+    }
+
+    @Test func profileSwitchPushesParams() throws {
+        try withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.selectProfile(named: "CW")
+            #expect(model.currentProfile.name == "CW")
+            let p = try #require(engine.lastParams)
+            #expect(p.nr_on == 0)
+            #expect(p.bandpass_low_hz == 500)
+            #expect(p.bandpass_high_hz == 900)
+        }
+    }
+
+    @Test func editingCurrentProfileUpdatesStoreAndParams() throws {
+        try withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            var voice = model.currentProfile
+            voice.bandpassHighHz = 3000
+            voice.nrStrength = 60
+            model.currentProfile = voice
+            let p = try #require(engine.lastParams)
+            #expect(p.bandpass_high_hz == 3000)
+            #expect(p.nr_strength == 60)
+            let stored = SettingsStore(defaults: defaults).load()
+            #expect(stored.profiles.first { $0.name == "Voice" }?.bandpassHighHz == 3000)
+            #expect(model.settings.profiles.first { $0.name == "Voice" }?.nrStrength == 60)
+        }
+    }
+
+    @Test func editsPersistAcrossRelaunch() {
+        withDefaults { defaults, _ in
+            do {
+                let (model, _) = makeModel(defaults)
+                model.selectProfile(named: "AM")
+                var am = model.currentProfile
+                am.bandpassLowHz = 200
+                model.currentProfile = am
+                model.settings.volumeDb = -6
+            }
+            let (relaunched, engine) = makeModel(defaults)
+            #expect(relaunched.currentProfile.name == "AM")
+            #expect(relaunched.currentProfile.bandpassLowHz == 200)
+            #expect(relaunched.settings.volumeDb == -6)
+            #expect(engine.calls.isEmpty)   // still off after relaunch
+        }
+    }
+
+    @Test func resetRestoresBuiltIn() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            var voice = model.currentProfile
+            voice.bandpassLowHz = 100
+            model.currentProfile = voice
+            model.resetProfile(named: "Voice")
+            #expect(model.currentProfile == Profile.builtIn[0])
+            #expect(SettingsStore(defaults: defaults).load().profiles[0] == Profile.builtIn[0])
+            #expect(engine.lastParams?.bandpass_low_hz == 300)
+        }
+    }
+
+    @Test func builtInsCannotBeDeleted() {
+        withDefaults { defaults, _ in
+            let (model, _) = makeModel(defaults)
+            for builtIn in Profile.builtIn {
+                #expect(model.deleteProfile(named: builtIn.name) == false)
+                #expect(model.renameProfile(builtIn.name, to: "Mine") == false)
+            }
+            #expect(model.settings.profiles == Profile.builtIn)
+
+            #expect(model.saveCurrentAsNew(name: "Net"))
+            #expect(model.currentProfile.name == "Net")
+            #expect(model.saveCurrentAsNew(name: "Net") == false)      // duplicate
+            #expect(model.saveCurrentAsNew(name: "Voice") == false)    // built-in name
+            #expect(model.saveCurrentAsNew(name: "  ") == false)       // empty
+            #expect(model.renameProfile("Net", to: "Evening net"))
+            #expect(model.currentProfile.name == "Evening net")
+            #expect(model.renameProfile("Evening net", to: "CW") == false)
+            #expect(model.deleteProfile(named: "Evening net"))
+            #expect(model.settings.profiles == Profile.builtIn)
+            #expect(model.currentProfile.name == "Voice")               // reselected
+        }
+    }
+
+    @Test func bypassSetsCompare() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.setOn(true)
+            model.bypass = true
+            #expect(engine.lastParams?.compare == 1)
+            model.bypass = false
+            #expect(engine.lastParams?.compare == 0)
+        }
+    }
+
+    @Test func modelChangeReachesEngine() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.settings.nrModel = .premium
+            #expect(engine.nrModel == .premium)
+            let sets = engine.nrModelSets.count
+            model.settings.volumeDb = -3                 // unrelated change: no reload
+            #expect(engine.nrModelSets.count == sets)
+            #expect(SettingsStore(defaults: defaults).load().nrModel == .premium)
+
+            engine.nrStatus = .ready(.premium)
+            engine.onNRStatusChange?(.ready(.premium))
+            #expect(model.nrStatus == .ready(.premium))
+        }
+    }
+
+    @Test func startOnLaunchStarts() throws {
+        try withDefaults { defaults, _ in
+            var s = AppSettings()
+            s.startOnLaunch = true
+            SettingsStore(defaults: defaults).save(s)
+            let (model, engine) = makeModel(defaults)
+            #expect(model.isOn)
+            let startAt = try #require(engine.calls.firstIndex(of: .start))
+            #expect(engine.calls.prefix(startAt).contains(.setParams))
+        }
+    }
+
+    @Test func defaultInputIsDigirig() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            let digirig = DeviceRef(uid: "", name: "USB PnP Sound Device", manufacturer: "C-Media Electronics Inc.")
+            #expect(model.settings.input == digirig)
+            #expect(engine.input == digirig)
+            #expect(engine.output == .systemDefault)
+            #expect(engine.nrModel == .standard)
+        }
+    }
+
+    @Test func stateAndMetersFollowEngine() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            engine.onStateChange?(.running)
+            #expect(model.state == .running)
+            engine.fakeLevels = (-20, -12)
+            engine.fakeStats.latencyMs = 42
+            model.refreshMeters()
+            #expect(model.levels.input == -20)
+            #expect(model.levels.output == -12)
+            #expect(model.latencyMs == 42)
+        }
+    }
+
+    @Test func volumePushesOutputGain() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.settings.volumeDb = -9
+            #expect(engine.lastParams?.output_gain_db == -9)
+            model.settings.volumeDb = 40
+            #expect(model.settings.volumeDb == 12)       // clamped to the range
+        }
+    }
+
+    @Test func runsAsInertTestHost() {
+        #expect(RadioMonitorApp.isTestHost)
+    }
+}

@@ -1,0 +1,165 @@
+import Foundation
+import Observation
+import RadioDSP
+import RadioEngine
+
+/// The app's single source of truth. Views talk only to this; it talks to the engine only
+/// through `EngineControlling`.
+///
+/// The params pushed to the engine are always
+/// `currentProfile.params(inputGainDb: 0, outputGainDb: settings.volumeDb, compare: bypass)`,
+/// pushed on every change that affects them and once before each `start()`.
+@MainActor @Observable
+final class AppModel {
+    /// Saved on every change. Device and model changes reach the engine; profile, selection
+    /// and volume changes push new params.
+    var settings: AppSettings {
+        didSet { settingsChanged(from: oldValue) }
+    }
+
+    /// True only after the user turns monitoring on (or `startOnLaunch` does).
+    private(set) var isOn = false
+    private(set) var state: EngineState
+    private(set) var nrStatus: NRStatus
+
+    /// Raw audio (the chain's delay-matched compare path) instead of the filtered audio.
+    var bypass = false {
+        didSet { if bypass != oldValue { pushParams() } }
+    }
+
+    /// Refreshed by `refreshMeters()`.
+    private(set) var levels: (input: Float, output: Float) = (0, 0)
+    private(set) var latencyMs = 0
+
+    @ObservationIgnored private let engine: EngineControlling
+    @ObservationIgnored private let store: SettingsStore
+
+    init(engine: EngineControlling, store: SettingsStore) {
+        self.engine = engine
+        self.store = store
+        var loaded = store.load()
+        loaded.repairProfiles()
+        settings = loaded
+        state = engine.state
+        nrStatus = engine.nrStatus
+
+        engine.input = loaded.input
+        engine.output = loaded.output
+        if engine.nrModel != loaded.nrModel { engine.nrModel = loaded.nrModel }
+        engine.onStateChange = { [weak self] in self?.state = $0 }
+        engine.onNRStatusChange = { [weak self] in self?.nrStatus = $0 }
+
+        if loaded.startOnLaunch { setOn(true) }
+    }
+
+    // MARK: - Profiles
+
+    /// The selected profile. Setting it edits that profile in `settings.profiles` (its name is
+    /// kept; use `renameProfile`) and pushes params.
+    var currentProfile: Profile {
+        get { settings.profiles[selectedIndex] }
+        set {
+            var edited = newValue
+            edited.name = settings.profiles[selectedIndex].name
+            settings.profiles[selectedIndex] = edited
+        }
+    }
+
+    func selectProfile(named name: String) {
+        guard settings.profiles.contains(where: { $0.name == name }) else { return }
+        settings.selectedProfileName = name
+    }
+
+    /// Restores a built-in profile to its shipped values. Custom profiles are left alone.
+    func resetProfile(named name: String) {
+        guard let original = Profile.builtIn.first(where: { $0.name == name }),
+              let i = index(of: name) else { return }
+        settings.profiles[i] = original
+    }
+
+    /// Saves the current profile's values as a new custom profile and selects it. Fails for an
+    /// empty name or one already in use.
+    @discardableResult
+    func saveCurrentAsNew(name: String) -> Bool {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isAvailable(name) else { return false }
+        var copy = currentProfile
+        copy.name = name
+        var s = settings
+        s.profiles.append(copy)
+        s.selectedProfileName = name
+        settings = s
+        return true
+    }
+
+    /// Renames a custom profile. Built-ins cannot be renamed.
+    @discardableResult
+    func renameProfile(_ name: String, to newName: String) -> Bool {
+        let newName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !AppSettings.isBuiltIn(name), let i = index(of: name), isAvailable(newName) else { return false }
+        var s = settings
+        s.profiles[i].name = newName
+        if s.selectedProfileName == name { s.selectedProfileName = newName }
+        settings = s
+        return true
+    }
+
+    /// Deletes a custom profile; if it was selected, the first built-in is selected. Built-ins
+    /// cannot be deleted.
+    @discardableResult
+    func deleteProfile(named name: String) -> Bool {
+        guard !AppSettings.isBuiltIn(name), let i = index(of: name) else { return false }
+        var s = settings
+        s.profiles.remove(at: i)
+        if s.selectedProfileName == name { s.selectedProfileName = s.profiles[0].name }
+        settings = s
+        return true
+    }
+
+    // MARK: - Monitoring
+
+    func setOn(_ on: Bool) {
+        if on {
+            pushParams()
+            engine.start()
+        } else {
+            engine.stop()
+        }
+        isOn = on
+    }
+
+    /// Reads levels and latency from the engine. The panel calls this on a 100 ms timer while
+    /// it is open; nothing else should call `engine.stats()`, whose block times reset per call.
+    func refreshMeters() {
+        levels = engine.levels()
+        latencyMs = engine.stats().latencyMs
+    }
+
+    // MARK: - Private
+
+    private var selectedIndex: Int { index(of: settings.selectedProfileName) ?? 0 }
+
+    private func index(of name: String) -> Int? {
+        settings.profiles.firstIndex { $0.name == name }
+    }
+
+    private func isAvailable(_ name: String) -> Bool {
+        !name.isEmpty && index(of: name) == nil && !AppSettings.isBuiltIn(name)
+    }
+
+    private func pushParams() {
+        engine.setParams(currentProfile.params(inputGainDb: 0, outputGainDb: settings.volumeDb, compare: bypass))
+    }
+
+    private func settingsChanged(from old: AppSettings) {
+        guard settings != old else { return }
+        store.save(settings)
+        if settings.input != old.input { engine.input = settings.input }
+        if settings.output != old.output { engine.output = settings.output }
+        if settings.nrModel != old.nrModel { engine.nrModel = settings.nrModel }
+        if settings.profiles != old.profiles || settings.selectedProfileName != old.selectedProfileName
+            || settings.volumeDb != old.volumeDb {
+            pushParams()
+        }
+    }
+}

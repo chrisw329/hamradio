@@ -1,15 +1,47 @@
+import Foundation
+import RadioEngine
 import SwiftUI
 
 @main
 struct RadioMonitorApp: App {
+    /// True when the app was launched as the host for the unit tests. xcodebuild sets
+    /// `XCTestConfigurationFilePath` in the host's environment before it starts, so this is
+    /// known from the first line of `init` (the XCTest classes may not be loaded yet then).
+    static let isTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+
+    /// Nil when running as the test host: no engine, no device catalog, no permission request
+    /// and no audio, whatever the stored settings say.
+    @State private var model: AppModel?
+
+    init() {
+        guard !Self.isTestHost else { return }
+        let engine = Engine(catalog: CoreAudioDeviceCatalog(), permission: MicrophonePermission())
+        _model = State(initialValue: AppModel(engine: engine, store: SettingsStore(defaults: .standard)))
+    }
+
     var body: some Scene {
         MenuBarExtra("Radio Monitor", systemImage: "antenna.radiowaves.left.and.right") {
-            Text("Radio Monitor")
+            if let model {
+                PlaceholderPanel(model: model)
+            } else {
+                Text("Radio Monitor")
+            }
         }
         .menuBarExtraStyle(.window)
 
         Settings {
             EmptyView()
         }
+    }
+}
+
+/// Stands in for the panel until Task 23 builds it.
+private struct PlaceholderPanel: View {
+    let model: AppModel
+
+    var body: some View {
+        let isOn = model.isOn      // read here so the view observes it
+        Toggle("Monitoring", isOn: Binding(get: { isOn }, set: { model.setOn($0) }))
+            .padding()
     }
 }
