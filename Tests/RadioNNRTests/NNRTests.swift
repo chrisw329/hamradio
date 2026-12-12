@@ -83,6 +83,26 @@ let fixturesDir = URL(fileURLWithPath: #filePath)
         }
     }
 
+    @Test func rejectsOtherSlots() {
+        #expect(rdsp_nnr_create(2) == nil)
+        #expect(rdsp_nnr_create(-1) == nil)
+    }
+
+    /// NaN acts as the default strength 38, and strengths outside 0...100 are clamped.
+    @Test func strengthIsSanitised() throws {
+        let x = whiteNoise(amplitude: 0.1, frames: blockCount(seconds: 1), seed: 6)
+        func output(_ strength: Float) throws -> [Float] {
+            let e = try #require(rdsp_nnr_create(RDSP_NNR_STANDARD))
+            defer { rdsp_nr_engine_free(e) }
+            e.pointee.set_strength!(e.pointee.state, strength)
+            return runEngine(e, x)
+        }
+        #expect(try output(.nan) == output(38))
+        #expect(try output(1000) == output(100))
+        #expect(try output(-5) == output(0))
+        #expect(try output(100) != output(0))
+    }
+
     @Test func carrierDrops15dB() throws {
         let e = try #require(rdsp_nnr_create(RDSP_NNR_PREMIUM))
         defer { rdsp_nr_engine_free(e) }

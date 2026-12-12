@@ -6,6 +6,7 @@
 #include "radionnr.h"
 #include "aether_wdsp.h"
 
+#include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 
@@ -13,10 +14,17 @@
    destroy transforms. Every create and destroy in the process holds this. */
 static pthread_mutex_t nnr_lock = PTHREAD_MUTEX_INITIALIZER;
 
-/* Strength 0..100 maps linearly onto mask floor -10..-50 dB. */
-static double floor_db(float strength) { return -10.0 - 0.4 * (double)strength; }
-
 #define DEFAULT_STRENGTH 38.0f
+
+/* Strength 0..100 maps linearly onto mask floor -10..-50 dB. NaN means the
+   default; anything outside 0..100 is clamped. */
+static double floor_db(float strength)
+{
+    if (isnan(strength)) strength = DEFAULT_STRENGTH;
+    if (strength < 0.0f) strength = 0.0f;
+    if (strength > 100.0f) strength = 100.0f;
+    return -10.0 - 0.4 * (double)strength;
+}
 
 typedef struct {
     NNR nnr;
@@ -62,6 +70,8 @@ static void nnr_destroy(void *st)
 
 rdsp_nr_engine *rdsp_nnr_create(int model)
 {
+    if (model != RDSP_NNR_STANDARD && model != RDSP_NNR_PREMIUM) return NULL;
+
     rdsp_nr_engine *e = malloc(sizeof *e);
     nnr_state *s = calloc(1, sizeof *s);
     if (!e || !s) {
@@ -79,7 +89,7 @@ rdsp_nr_engine *rdsp_nnr_create(int model)
         return NULL;
     }
     if (setModel_nnr(s->nnr, model) != model) {
-        nnr_destroy(s);
+        nnr_destroy(s);   /* frees s too, so only e remains */
         free(e);
         return NULL;
     }

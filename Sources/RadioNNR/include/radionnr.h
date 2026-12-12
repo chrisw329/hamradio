@@ -29,8 +29,10 @@ extern "C" {
 #define RDSP_NNR_PREMIUM  1
 
 /* A malloc'd engine running NNR model `model` on RDSP_BLOCK-frame blocks at
-   RDSP_RATE; free it with rdsp_nr_engine_free. Returns NULL if allocation
-   fails, WDSP cannot build the block, or the build does not hold `model`.
+   RDSP_RATE; free it with rdsp_nr_engine_free. Returns NULL if `model` is not
+   RDSP_NNR_STANDARD or RDSP_NNR_PREMIUM, allocation fails, WDSP cannot build
+   the block, or the build does not hold `model`. set_strength treats NaN as
+   the default (38) and clamps to 0..100.
    Slow (tens of ms: it plans FFTs and loads every model), so never call it
    on the worker. Creation and destruction hold one process-wide lock, since
    FFTW's planner is not thread-safe; both are safe from any non-worker
