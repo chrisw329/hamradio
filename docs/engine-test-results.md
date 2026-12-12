@@ -105,4 +105,4 @@ Both models failed check 13, so the problem was not compute margin. A profile sh
 | Block time, mean | 1.7–1.9 ms | ~1.2 ms | |
 | Block time, max | 8.5 ms | 3.9 ms | (block period 5.33 ms; playback cushion 10.7 ms) |
 
-Owner verdict on live audio (Standard vs Premium, no gaps): see below.
+Owner verdict on live audio (2026-12-11, nets on 40 m and 80 m): Standard is the default; Premium stays available, labelled "Experimental". Standard also uses about two thirds of Premium's CPU and has a quarter of the worst-case block time.
