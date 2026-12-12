@@ -9,6 +9,9 @@ import Testing
 final class FakeHotKey: HotKeyRegistering {
     /// Shortcuts `register` refuses, as if another app had them.
     var taken: Set<Shortcut> = []
+    /// Every registration fails as if the Carbon event handler could not be installed.
+    var setupBroken = false
+    private(set) var lastFailure: HotKeyFailure = .inUse
     /// What is registered now; nil before the first success and after `unregister()`.
     private(set) var current: Shortcut?
     private(set) var attempts: [Shortcut] = []
@@ -17,7 +20,14 @@ final class FakeHotKey: HotKeyRegistering {
 
     func register(_ s: Shortcut, handler: @escaping @MainActor () -> Void) -> Bool {
         attempts.append(s)
-        guard !taken.contains(s) else { return false }
+        if setupBroken {
+            lastFailure = .setupFailed
+            return false
+        }
+        guard !taken.contains(s) else {
+            lastFailure = .inUse
+            return false
+        }
         current = s
         self.handler = handler
         return true
@@ -153,14 +163,62 @@ struct ShortcutTests {
     @Test func recorderNeedsAModifierAndEscCancels() {
         let f = UInt16(kVK_ANSI_F)
         #expect(Shortcut.recorded(keyCode: f, flags: [.control, .option, .command]) == .record(.defaultBypass))
-        #expect(Shortcut.recorded(keyCode: f, flags: [.shift, .command])
-                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(shiftKey | cmdKey))))
+        #expect(Shortcut.recorded(keyCode: f, flags: [.shift, .control])
+                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(shiftKey | controlKey))))
         #expect(Shortcut.recorded(keyCode: f, flags: []) == .needsModifier)
         #expect(Shortcut.recorded(keyCode: f, flags: [.shift]) == .needsModifier)
         #expect(Shortcut.recorded(keyCode: UInt16(kVK_Escape), flags: []) == .cancel)
         #expect(Shortcut.recorded(keyCode: UInt16(kVK_Escape), flags: [.command]) == .cancel)
         // Caps Lock, Fn and the like are not part of a shortcut.
-        #expect(Shortcut.recorded(keyCode: f, flags: [.command, .capsLock, .function])
-                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(cmdKey))))
+        #expect(Shortcut.recorded(keyCode: f, flags: [.option, .capsLock, .function])
+                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey))))
+    }
+
+    /// ⌘ alone (or ⇧⌘) would take an app shortcut like ⌘W from every app: ⌃ or ⌥ is required.
+    @Test func commandOnlyIsRefused() {
+        let w = UInt16(kVK_ANSI_W), q = UInt16(kVK_ANSI_Q), f = UInt16(kVK_ANSI_F)
+        #expect(Shortcut.recorded(keyCode: w, flags: [.command]) == .commandOnly)
+        #expect(Shortcut.recorded(keyCode: q, flags: [.shift, .command]) == .commandOnly)
+        #expect(Shortcut.recorded(keyCode: w, flags: [.control, .command])
+                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(controlKey | cmdKey))))
+        #expect(Shortcut.recorded(keyCode: f, flags: [.option, .command])
+                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey | cmdKey))))
+        #expect(Shortcut.recorded(keyCode: f, flags: [.control, .option])
+                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(controlKey | optionKey))))
+        #expect(Shortcut.Recording.commandOnly.message
+                == "Add ⌃ or ⌥: shortcuts like ⌘W belong to other apps.")
+    }
+
+    /// Pressing the registered shortcut while the recorder listens ends recording with no
+    /// change; it does not toggle bypass.
+    @Test func shortcutIgnoredWhileRecording() {
+        withDefaults { defaults, _ in
+            let hotKey = FakeHotKey()
+            let (model, engine) = makeModel(defaults, hotKey: hotKey)
+            model.setOn(true)
+            let pushes = engine.pushed.count
+            model.setRecordingShortcut(true)
+            #expect(model.isRecordingShortcut)
+            hotKey.press()
+            #expect(model.bypass == false)
+            #expect(engine.pushed.count == pushes)
+            #expect(model.isRecordingShortcut == false)            // recording ended
+            #expect(model.settings.bypassShortcut == .defaultBypass)
+            #expect(hotKey.current == .defaultBypass)              // still registered
+            hotKey.press()                                         // not recording: toggles again
+            #expect(model.bypass)
+        }
+    }
+
+    @Test func setupFailureSaysSo() {
+        withDefaults { defaults, _ in
+            let hotKey = FakeHotKey()
+            hotKey.setupBroken = true
+            let (model, _) = makeModel(defaults, hotKey: hotKey)
+            #expect(model.shortcutError == "Couldn't set up the shortcut")
+            model.setBypassShortcut(ctrlOptCmdG)
+            #expect(model.settings.bypassShortcut == .defaultBypass)
+            #expect(model.shortcutError == "Couldn't set up the shortcut")
+        }
     }
 }

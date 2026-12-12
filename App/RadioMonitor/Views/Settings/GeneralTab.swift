@@ -30,6 +30,8 @@ struct GeneralTab: View {
                 HStack(alignment: .firstTextBaseline, spacing: 12) {
                     Text("Bypass the filters")
                     ShortcutRecorder(shortcut: model.settings.bypassShortcut,
+                                     isRecording: Binding(get: { model.isRecordingShortcut },
+                                                          set: { model.setRecordingShortcut($0) }),
                                      onRecord: { model.setBypassShortcut($0) })
                 }
                 if let error = model.shortcutError {
@@ -37,8 +39,8 @@ struct GeneralTab: View {
                         .font(SettingsStyle.note)
                         .foregroundStyle(PanelStyle.attention)
                 }
-                Text("Works when Radio Monitor is not in front: press for unfiltered audio, press again "
-                     + "for filtered.")
+                Text("Works while monitoring is on. Press it in any app for unfiltered audio, press "
+                     + "again for filtered.")
                     .font(SettingsStyle.note).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

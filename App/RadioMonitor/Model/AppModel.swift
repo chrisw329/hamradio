@@ -68,6 +68,11 @@ final class AppModel {
     /// the next successful registration.
     private(set) var shortcutError: String?
 
+    /// The Settings recorder is listening for a new shortcut. A press of the registered
+    /// shortcut then ends recording with no change instead of toggling bypass (the hot key
+    /// stays registered, and it reaches the app before the recorder can see it).
+    private(set) var isRecordingShortcut = false
+
     init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices(),
          loginItem: LoginItemControlling? = nil, hotKey: HotKeyRegistering? = nil) {
         self.engine = engine
@@ -214,7 +219,7 @@ final class AppModel {
     func setStartOnLaunch(_ on: Bool) { settings.startOnLaunch = on }
 
     /// Registers the stored bypass shortcut. The app calls this once at launch, after the model
-    /// exists. If another app has it, `shortcutError` says so and the setting is kept.
+    /// exists. If it cannot be registered, `shortcutError` says why and the setting is kept.
     func registerBypassShortcut() {
         _ = register(settings.bypassShortcut)
     }
@@ -226,6 +231,9 @@ final class AppModel {
         guard register(shortcut) else { return }
         settings.bypassShortcut = shortcut
     }
+
+    /// The recorder started or stopped listening.
+    func setRecordingShortcut(_ on: Bool) { isRecordingShortcut = on }
 
     // MARK: - Monitoring
 
@@ -272,8 +280,15 @@ final class AppModel {
     }
 
     /// The global shortcut was pressed: the same as `toggleBypass()` (nothing while off,
-    /// otherwise flips `bypass`; during a hold, the toggle wins on release).
-    func toggleBypassFromShortcut() { toggleBypass() }
+    /// otherwise flips `bypass`; during a hold, the toggle wins on release). While the recorder
+    /// is listening it only ends recording, with no change.
+    func toggleBypassFromShortcut() {
+        if isRecordingShortcut {
+            isRecordingShortcut = false
+            return
+        }
+        toggleBypass()
+    }
 
     /// Restarts the engine with the current params (the panel's "Try now"). Does nothing
     /// while off. Unlike turning off and on again, it keeps bypass.
@@ -351,7 +366,7 @@ final class AppModel {
     private func register(_ shortcut: Shortcut) -> Bool {
         guard let hotKey else { return true }
         let ok = hotKey.register(shortcut) { [weak self] in self?.toggleBypassFromShortcut() }
-        shortcutError = ok ? nil : shortcutInUseMessage
+        shortcutError = ok ? nil : hotKey.lastFailure.message
         return ok
     }
 

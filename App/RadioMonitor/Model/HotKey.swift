@@ -11,10 +11,25 @@ protocol HotKeyRegistering: AnyObject {
     func register(_ s: Shortcut, handler: @escaping @MainActor () -> Void) -> Bool
     /// Releases the current registration, if any.
     func unregister()
+    /// Why the last `register` returned false.
+    var lastFailure: HotKeyFailure { get }
 }
 
-/// What Settings says when a shortcut cannot be registered.
-let shortcutInUseMessage = "That shortcut is in use by another app"
+/// Why a shortcut could not be registered.
+enum HotKeyFailure: Equatable {
+    /// Another app has it.
+    case inUse
+    /// The Carbon event handler could not be installed: no shortcut can work.
+    case setupFailed
+
+    /// What Settings says under the recorder.
+    var message: String {
+        switch self {
+        case .inUse: "That shortcut is in use by another app"
+        case .setupFailed: "Couldn't set up the shortcut"
+        }
+    }
+}
 
 /// The hot key signature, "RMbp" (Radio Monitor bypass).
 private let hotKeySignature: OSType = 0x524D_6270
@@ -34,6 +49,7 @@ final class CarbonHotKeyRegistrar: HotKeyRegistering {
     private var hotKey: EventHotKeyRef?
     private var hotKeyID: UInt32 = 0
     private var shortcut: Shortcut?
+    private(set) var lastFailure: HotKeyFailure = .inUse
 
     init() {}
 
@@ -42,13 +58,19 @@ final class CarbonHotKeyRegistrar: HotKeyRegistering {
             Self.handlers[hotKeyID] = handler
             return true
         }
-        guard installEventHandlerIfNeeded() else { return false }
+        guard installEventHandlerIfNeeded() else {
+            lastFailure = .setupFailed
+            return false
+        }
         Self.lastID &+= 1
         let id = Self.lastID
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(s.keyCode, s.modifiers, EventHotKeyID(signature: hotKeySignature, id: id),
                                          GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &ref)
-        guard status == noErr, let ref else { return false }
+        guard status == noErr, let ref else {
+            lastFailure = .inUse
+            return false
+        }
         Self.handlers[id] = handler
         release()                                    // only now let the old one go
         hotKey = ref
