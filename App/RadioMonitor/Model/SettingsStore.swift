@@ -48,7 +48,9 @@ struct AppSettings: Codable, Equatable {
         func field<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
             ((try? c.decodeIfPresent(T.self, forKey: key)) ?? nil) ?? fallback
         }
-        profiles = field(.profiles, Profile.builtIn)
+        // Element by element: a malformed profile is dropped and the others are kept.
+        let lossy = (try? c.decodeIfPresent([Lossy<Profile>].self, forKey: .profiles)) ?? nil
+        profiles = lossy?.compactMap(\.value) ?? Profile.builtIn
         selectedProfileName = field(.selectedProfileName, Profile.builtIn[0].name)
         volumeDb = Self.clampVolume(field(.volumeDb, Float(0)))
         // A stored null means "no input chosen"; only a missing key takes the default.
@@ -97,6 +99,12 @@ struct AppSettings: Codable, Equatable {
     private static func clampVolume(_ v: Float) -> Float {
         v.isNaN ? 0 : min(max(v, volumeRange.lowerBound), volumeRange.upperBound)
     }
+}
+
+/// Decodes a `T`, or nil when the value is malformed, without failing the enclosing array.
+private struct Lossy<T: Decodable>: Decodable {
+    let value: T?
+    init(from decoder: Decoder) throws { value = try? T(from: decoder) }
 }
 
 /// Keeps `AppSettings` as one JSON blob under `"settings.v1"`.

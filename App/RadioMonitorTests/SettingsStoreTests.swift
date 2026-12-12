@@ -80,6 +80,31 @@ struct SettingsStoreTests {
         }
     }
 
+    @Test func malformedProfileKeepsOthers() throws {
+        try withDefaults { defaults, _ in
+            var stored = AppSettings()
+            stored.profiles[1].bandpassHighHz = 800        // an edited built-in (CW)
+            var custom = Profile.builtIn[0]
+            custom.name = "Net"
+            stored.profiles.append(custom)
+            stored.selectedProfileName = "Net"
+
+            let full = try JSONEncoder().encode(stored)
+            var object = try #require(try JSONSerialization.jsonObject(with: full) as? [String: Any])
+            var profiles = try #require(object["profiles"] as? [Any])
+            profiles.insert(["name": "Broken", "bandpassOn": "not a bool"], at: 2)
+            profiles.insert(42, at: 0)
+            object["profiles"] = profiles
+            defaults.set(try JSONSerialization.data(withJSONObject: object), forKey: "settings.v1")
+
+            let s = SettingsStore(defaults: defaults).load()
+            #expect(s.profiles == stored.profiles)
+            #expect(s.profiles.contains { $0.name == "Broken" } == false)
+            #expect(s.profiles[1].bandpassHighHz == 800)
+            #expect(s.selectedProfileName == "Net")
+        }
+    }
+
     @Test func damagedProfilesAreRepaired() {
         withDefaults { defaults, _ in
             let blob = #"{"profiles": [], "selectedProfileName": "Gone"}"#

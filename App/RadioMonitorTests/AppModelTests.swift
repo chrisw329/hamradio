@@ -74,7 +74,7 @@ struct AppModelTests {
                 var am = model.currentProfile
                 am.bandpassLowHz = 200
                 model.currentProfile = am
-                model.settings.volumeDb = -6
+                model.setVolumeDb(-6)
             }
             let (relaunched, engine) = makeModel(defaults)
             #expect(relaunched.currentProfile.name == "AM")
@@ -134,10 +134,10 @@ struct AppModelTests {
     @Test func modelChangeReachesEngine() {
         withDefaults { defaults, _ in
             let (model, engine) = makeModel(defaults)
-            model.settings.nrModel = .premium
+            model.setNRModel(.premium)
             #expect(engine.nrModel == .premium)
             let sets = engine.nrModelSets.count
-            model.settings.volumeDb = -3                 // unrelated change: no reload
+            model.setVolumeDb(-3)                // unrelated change: no reload
             #expect(engine.nrModelSets.count == sets)
             #expect(SettingsStore(defaults: defaults).load().nrModel == .premium)
 
@@ -187,10 +187,60 @@ struct AppModelTests {
     @Test func volumePushesOutputGain() {
         withDefaults { defaults, _ in
             let (model, engine) = makeModel(defaults)
-            model.settings.volumeDb = -9
+            model.setVolumeDb(-9)
             #expect(engine.lastParams?.output_gain_db == -9)
-            model.settings.volumeDb = 40
+            model.setVolumeDb(40)
             #expect(model.settings.volumeDb == 12)       // clamped to the range
+        }
+    }
+
+    @Test func stopClearsBypass() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.setOn(true)
+            model.bypass = true
+            model.setOn(false)
+            #expect(model.bypass == false)
+            #expect(engine.lastParams?.compare == 0)
+            model.setOn(true)
+            #expect(engine.lastParams?.compare == 0)   // starts filtered again
+        }
+    }
+
+    @Test func setOnIsIdempotent() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.setOn(false)                          // already off
+            #expect(engine.calls.contains(.stop) == false)
+            model.setOn(true)
+            model.setOn(true)
+            #expect(engine.calls.filter { $0 == .start }.count == 1)
+            model.setOn(false)
+            model.setOn(false)
+            #expect(engine.calls.filter { $0 == .stop }.count == 1)
+            #expect(model.isOn == false)
+        }
+    }
+
+    @Test func settersSaveAndApply() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            let speakers = DeviceRef(uid: "uid-2", name: "Speakers", manufacturer: "Maker")
+            let shortcut = Shortcut(keyCode: 5, modifiers: 256)
+            model.setInput(nil)
+            model.setOutput(.device(speakers))
+            model.setOpenAtLogin(true)
+            model.setStartOnLaunch(true)
+            model.setBypassShortcut(shortcut)
+            #expect(engine.input == nil)
+            #expect(engine.output == .device(speakers))
+            let stored = SettingsStore(defaults: defaults).load()
+            #expect(stored.input == nil)
+            #expect(stored.output == .device(speakers))
+            #expect(stored.openAtLogin)
+            #expect(stored.startOnLaunch)
+            #expect(stored.bypassShortcut == shortcut)
+            #expect(stored == model.settings)
         }
     }
 

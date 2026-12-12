@@ -12,8 +12,9 @@ import RadioEngine
 @MainActor @Observable
 final class AppModel {
     /// Saved on every change. Device and model changes reach the engine; profile, selection
-    /// and volume changes push new params.
-    var settings: AppSettings {
+    /// and volume changes push new params. Read-only to views: they change it through the
+    /// profile methods and the setters below, which keep the profile rules.
+    private(set) var settings: AppSettings {
         didSet { settingsChanged(from: oldValue) }
     }
 
@@ -116,14 +117,29 @@ final class AppModel {
         return true
     }
 
+    // MARK: - Settings
+
+    /// Output volume in dB; clamped to `AppSettings.volumeRange`.
+    func setVolumeDb(_ db: Float) { settings.volumeDb = db }
+    func setNRModel(_ model: NRModel) { settings.nrModel = model }
+    func setInput(_ input: DeviceRef?) { settings.input = input }
+    func setOutput(_ output: OutputChoice) { settings.output = output }
+    func setOpenAtLogin(_ on: Bool) { settings.openAtLogin = on }
+    func setStartOnLaunch(_ on: Bool) { settings.startOnLaunch = on }
+    func setBypassShortcut(_ shortcut: Shortcut) { settings.bypassShortcut = shortcut }
+
     // MARK: - Monitoring
 
+    /// Turns monitoring on or off. Repeating the current choice does nothing. Turning off
+    /// also clears bypass.
     func setOn(_ on: Bool) {
+        guard on != isOn else { return }
         if on {
             pushParams()
             engine.start()
         } else {
             engine.stop()
+            bypass = false
         }
         isOn = on
     }
