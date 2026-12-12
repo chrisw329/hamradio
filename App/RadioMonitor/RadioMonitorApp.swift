@@ -18,7 +18,7 @@ struct RadioMonitorApp: App {
         let catalog = CoreAudioDeviceCatalog()      // the engine watches it; the pickers list it
         let engine = Engine(catalog: catalog, permission: MicrophonePermission())
         _model = State(initialValue: AppModel(engine: engine, store: SettingsStore(defaults: .standard),
-                                              deviceList: catalog))
+                                              deviceList: catalog, loginItem: SystemLoginItem()))
     }
 
     var body: some Scene {
@@ -34,7 +34,9 @@ struct RadioMonitorApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            EmptyView()
+            if let model {
+                SettingsView(model: model)
+            }
         }
     }
 }

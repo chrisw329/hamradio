@@ -51,13 +51,23 @@ final class AppModel {
     @ObservationIgnored private let engine: EngineControlling
     @ObservationIgnored private let store: SettingsStore
     @ObservationIgnored private let deviceList: DeviceListing
+    /// Nil in tests that do not care: the setting is then only stored.
+    @ObservationIgnored private let loginItem: LoginItemControlling?
 
-    init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices()) {
+    /// Why the last "Open at login" change failed; shown under the toggle. Cleared by the next
+    /// success.
+    private(set) var loginItemError: String?
+
+    init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices(),
+         loginItem: LoginItemControlling? = nil) {
         self.engine = engine
         self.store = store
         self.deviceList = deviceList
+        self.loginItem = loginItem
         var loaded = store.load()
         loaded.repairProfiles()
+        // The system is the truth for the login item: the owner can change it in System Settings.
+        if let loginItem { loaded.openAtLogin = loginItem.isEnabled }
         settings = loaded
         state = engine.state
         nrStatus = engine.nrStatus
@@ -149,7 +159,20 @@ final class AppModel {
     func setNRModel(_ model: NRModel) { settings.nrModel = model }
     func setInput(_ input: DeviceRef?) { settings.input = input }
     func setOutput(_ output: OutputChoice) { settings.output = output }
-    func setOpenAtLogin(_ on: Bool) { settings.openAtLogin = on }
+    /// Registers or unregisters the login item, then saves the choice. On failure the setting
+    /// stays as it was (the toggle snaps back) and `loginItemError` says why.
+    func setOpenAtLogin(_ on: Bool) {
+        if let loginItem {
+            do {
+                try loginItem.setEnabled(on)
+                loginItemError = nil
+            } catch {
+                loginItemError = error.localizedDescription
+                return
+            }
+        }
+        settings.openAtLogin = on
+    }
     func setStartOnLaunch(_ on: Bool) { settings.startOnLaunch = on }
     func setBypassShortcut(_ shortcut: Shortcut) { settings.bypassShortcut = shortcut }
 
@@ -259,6 +282,10 @@ final class AppModel {
     private func index(of name: String) -> Int? {
         settings.profiles.firstIndex { $0.name == name }
     }
+
+    /// Whether a profile can be given this name: non-empty after trimming, not a built-in's name
+    /// and not already in use.
+    func isNameAvailable(_ name: String) -> Bool { isAvailable(name.trimmingCharacters(in: .whitespacesAndNewlines)) }
 
     private func isAvailable(_ name: String) -> Bool {
         !name.isEmpty && index(of: name) == nil && !AppSettings.isBuiltIn(name)
