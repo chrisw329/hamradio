@@ -15,3 +15,8 @@ Fixtures/raw/
 
 # Agent build workspace
 .superpowers/
+
+# App (xcodegen output and personal signing settings)
+App/*.xcodeproj
+App/build/
+App/Local.xcconfig
