@@ -10,6 +10,8 @@ import RadioDSP
 struct FakeEngineState {
     var latency: Int32 = 512
     var passThrough = false          // process copies in to out; otherwise it outputs zeros
+    var oneBlockLate = false         // process outputs the previous input block; reset clears it
+    var held = [Float](repeating: 0, count: Int(RDSP_BLOCK))
     var latencyCalls = 0
     var lastStrength: Float = -1
     var strengthCalls = 0
@@ -58,9 +60,20 @@ func newFakeEngine(_ s: UnsafeMutablePointer<FakeEngineState>) -> UnsafeMutableP
         process: { st, inp, out in
             let f = fake(st)
             f.pointee.processCalls += 1
-            for i in 0..<Int(RDSP_BLOCK) { out![i] = f.pointee.passThrough ? inp![i] : 0 }
+            for i in 0..<Int(RDSP_BLOCK) {
+                if f.pointee.oneBlockLate {
+                    out![i] = f.pointee.held[i]
+                    f.pointee.held[i] = inp![i]
+                } else {
+                    out![i] = f.pointee.passThrough ? inp![i] : 0
+                }
+            }
         },
-        reset: { st in fake(st).pointee.resetCalls += 1 },
+        reset: { st in
+            let f = fake(st)
+            f.pointee.resetCalls += 1
+            for i in 0..<Int(RDSP_BLOCK) { f.pointee.held[i] = 0 }
+        },
         destroy: { st in
             let f = fake(st)
             f.pointee.destroyCalls += 1
@@ -347,7 +360,6 @@ private final class Gate: Sendable {
         let destroyed = states.reduce(0) { $0 + $1.pointee.destroyCalls }
         let onWorker = states.filter { $0.pointee.destroyThread == worker }.count
         let ran = states.filter { $0.pointee.processCalls > 0 }.count
-        print("rapidOffersFreeEveryEngineOnce engines that ran", ran)
         #expect(ran > 1)
         #expect(destroyed == count)
         #expect(states.allSatisfy { $0.pointee.destroyCalls == 1 })
@@ -450,7 +462,6 @@ private final class Gate: Sendable {
         group.wait()
 
         let calls = st.pointee.strengthCalls
-        print("multiWriterParams set_strength calls", calls)
         #expect(calls <= cap)
         let allowed: Set<Float> = Set((0..<writers).map { Float($0 * 10 + 1) })
         var foreign = 0
@@ -475,7 +486,6 @@ private final class Gate: Sendable {
             if k == 100 { setParams(c) { nrOnly(&$0); $0.nr_on = 0 } }
         }
         let step = maxStep(y)
-        print("nrToggleHasNoStep max step", step)
         #expect(step < 0.02)
         #expect(Array(y[(41 * blockLen)..<(100 * blockLen)]).allSatisfy { $0 == 0 })   // NR really on
         #expect(Array(y[(101 * blockLen)...]) == Array(x[(101 * blockLen)...]))       // and off again
@@ -496,7 +506,6 @@ private final class Gate: Sendable {
             if k == 64 { #expect(rdsp_chain_offer_nr_engine(c, newFakeEngine(sb)) == nil) }
         }
         let step = maxStep(y)
-        print("engineSwapWhileOnHasNoStep max step", step)
         #expect(step < 0.02)
         #expect(sa.pointee.processCalls == 65)                   // the outgoing engine ran the swap block
         #expect(Array(y[(10 * blockLen)..<(64 * blockLen)]) == Array(x[(10 * blockLen)..<(64 * blockLen)]))
@@ -522,7 +531,6 @@ private final class Gate: Sendable {
                 if k == 80 { setParams(c) { nrOnly(&$0); $0.nr_on = 1; $0.compare = 0 } }
             }
             let step = maxStep(y)
-            print("compareToggleHasNoStep compare toggle max step", step)
             #expect(step < 0.02)
             #expect(Array(y[(41 * blockLen)..<(80 * blockLen)]) == Array(delayed[(41 * blockLen)..<(80 * blockLen)]))
         }
@@ -539,10 +547,32 @@ private final class Gate: Sendable {
                 if k == 80 { setParams(c) { nrOnly(&$0); $0.nr_on = 1; $0.compare = 1 } }
             }
             let step = maxStep(y)
-            print("compareToggleHasNoStep NR toggle in compare max step", step)
             #expect(step < 0.02)
             #expect(Array(y[(41 * blockLen)..<(80 * blockLen)]) == Array(x[(41 * blockLen)..<(80 * blockLen)]))
         }
+    }
+
+    @Test func resetDuringSwapPlaysNoOldAudio() {
+        // A holds a block of audio; the worker stops on the NR path, B is offered
+        // and the restart resets the chain: the first block must not fade from A.
+        let sa = newFakeState { $0.latency = 256; $0.oneBlockLate = true }
+        let sb = newFakeState { $0.latency = 256; $0.oneBlockLate = true }
+        defer { freeFakeState(sa); freeFakeState(sb) }
+        let c = makeChain { nrOnly(&$0); $0.nr_on = 1 }
+        defer { rdsp_chain_destroy(c) }
+        let a = newFakeEngine(sa)
+        #expect(rdsp_chain_offer_nr_engine(c, a) == nil)
+
+        let warm = runBlocks(c, sine200(blocks: 20)) { _ in }
+        #expect(warm[(19 * blockLen)...].contains { $0 != 0 })    // A was passing audio
+        rdsp_chain_reset_audio(c)
+        #expect(rdsp_chain_offer_nr_engine(c, newFakeEngine(sb)) == nil)
+        let y = oneBlock(c)
+        #expect(y.allSatisfy { $0 == 0 })
+        #expect(sb.pointee.processCalls == 1)                      // B installed
+        let retired = rdsp_chain_take_retired_nr_engine(c)
+        #expect(retired == a)
+        rdsp_nr_engine_free(retired)
     }
 
     @Test func resetAudioClearsHistory() {

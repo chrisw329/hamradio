@@ -114,10 +114,13 @@ void rdsp_chain_set_params(rdsp_chain *c, const rdsp_params *p);
    engine it displaced there (offered earlier, never taken by the worker;
    the caller frees it), or NULL. To remove noise reduction, offer an engine
    whose process is NULL. Offering the engine you last offered again is a
-   no-op and returns NULL.
+   no-op and returns NULL. Offering any other engine that is currently
+   installed or pending is unsupported: only ever offer freshly created
+   engines.
    At the start of a block, if an engine is pending and the retired slot is
-   empty, the worker installs it; the engine it replaces runs that block
-   (for the crossfade) and then moves to the retired slot.
+   empty, the worker installs it; the engine it replaces moves to the
+   retired slot at the end of that block. It runs that block first (for the
+   crossfade) only when the previous block was on the noise-reduction path.
    rdsp_chain_take_retired_nr_engine: the same control thread. Returns an
    engine the worker has swapped out, or NULL; the caller frees it with
    rdsp_nr_engine_free. Until it is taken, further offers wait. */
@@ -125,8 +128,8 @@ rdsp_nr_engine *rdsp_chain_offer_nr_engine(rdsp_chain *c, rdsp_nr_engine *e);
 rdsp_nr_engine *rdsp_chain_take_retired_nr_engine(rdsp_chain *c);
 
 /* Any thread. At the start of the next block the worker clears the compare
-   delay line, resets the installed engine and the filter states, so no
-   audio from before plays. */
+   delay line, resets the installed engine and the filter states, and does
+   not crossfade from the previous path, so no audio from before plays. */
 void rdsp_chain_reset_audio(rdsp_chain *c);
 
 /* Worker thread; exactly RDSP_BLOCK frames. in and out may be the same buffer. */

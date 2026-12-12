@@ -255,10 +255,11 @@ void rdsp_chain_set_params(rdsp_chain *c, const rdsp_params *p)
     atomic_fetch_or(&c->free_mask, 1u << (old & SLOT_MASK));
 }
 
-/* Re-offering the last offered engine is a no-op, so the caller can never get
-   back as "displaced" an engine that is installed. last_offered is never
-   freed while the chain lives (an engine is displaced or retired only by a
-   later offer), so the pointer comparison cannot match a reused address. */
+/* Re-offering the last offered engine is a no-op. Offering any other engine
+   that is currently installed or pending is unsupported: callers only ever
+   offer freshly created engines. last_offered is never freed while the
+   chain lives (an engine is displaced or retired only by a later offer), so
+   the pointer comparison cannot match a reused address. */
 rdsp_nr_engine *rdsp_chain_offer_nr_engine(rdsp_chain *c, rdsp_nr_engine *e)
 {
     if (e == c->last_offered) return NULL;
@@ -319,8 +320,11 @@ static rdsp_nr_engine *take_offer(rdsp_chain *c, int *swapped)
     return outgoing;
 }
 
+/* Also forgets the previous block's path: its history is gone, so the next
+   block does not fade from it (nor run an outgoing engine for that fade). */
 static void reset_audio(rdsp_chain *c)
 {
+    c->prev_path = PATH_NONE;
     memset(c->delay, 0, DELAY_LEN * sizeof(float));
     c->delay_pos = 0;
     if (nr_active(c) && c->nr->reset) c->nr->reset(c->nr->state);
