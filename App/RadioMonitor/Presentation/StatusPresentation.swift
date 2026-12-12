@@ -31,6 +31,9 @@ enum StatusAction {
         }
     }
 
+    /// The "Show details" button once the details are showing.
+    static let hideDetailsTitle = "Hide details"
+
     /// System Settings → Privacy & Security → Microphone.
     static let privacySettingsURL =
         URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!

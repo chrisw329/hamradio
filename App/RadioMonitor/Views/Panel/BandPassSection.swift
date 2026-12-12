@@ -47,14 +47,10 @@ struct RangeSlider: View {
         GeometryReader { g in
             let inset = knob / 2
             let width = max(g.size.width - knob, 1)
+            let hzPerPoint = (bounds.upperBound - bounds.lowerBound) / Float(width)
             let x = { (hz: Float) -> CGFloat in
                 inset + CGFloat((min(max(hz, bounds.lowerBound), bounds.upperBound) - bounds.lowerBound)
                                 / (bounds.upperBound - bounds.lowerBound)) * width
-            }
-            let hz = { (x: CGFloat) -> Float in
-                let f = Float(min(max((x - inset) / width, 0), 1))
-                let raw = bounds.lowerBound + f * (bounds.upperBound - bounds.lowerBound)
-                return (raw / BandPass.step).rounded() * BandPass.step
             }
             ZStack(alignment: .topLeading) {
                 Capsule().fill(PanelStyle.track)
@@ -63,45 +59,59 @@ struct RangeSlider: View {
                 Capsule().fill(enabled ? PanelStyle.accent : PanelStyle.offGrey.opacity(0.5))
                     .frame(width: max(x(high) - x(low), 0), height: 4)
                     .offset(x: x(low), y: 9)
-                handle(label: "Band-pass low edge", value: $low, at: x(low)) { location in
-                    low = min(hz(location), high - BandPass.minimumWidth)
-                } adjust: { up in
-                    low = min(max(low + (up ? BandPass.step : -BandPass.step), bounds.lowerBound),
-                              high - BandPass.minimumWidth)
+                RangeKnob(label: "Band-pass low edge", value: $low, hzPerPoint: hzPerPoint, size: knob) {
+                    min(max($0, bounds.lowerBound), high - BandPass.minimumWidth)
                 }
-                handle(label: "Band-pass high edge", value: $high, at: x(high)) { location in
-                    high = max(hz(location), low + BandPass.minimumWidth)
-                } adjust: { up in
-                    high = max(min(high + (up ? BandPass.step : -BandPass.step), bounds.upperBound),
-                               low + BandPass.minimumWidth)
+                .position(x: x(low), y: 11)
+                RangeKnob(label: "Band-pass high edge", value: $high, hzPerPoint: hzPerPoint, size: knob) {
+                    max(min($0, bounds.upperBound), low + BandPass.minimumWidth)
                 }
+                .position(x: x(high), y: 11)
             }
-            .coordinateSpace(.named("band"))
         }
         .frame(height: 22)
         .disabled(!enabled)
         .opacity(enabled ? 1 : 0.6)
     }
+}
 
-    private func handle(label: String, value: Binding<Float>, at x: CGFloat,
-                        drag: @escaping (CGFloat) -> Void, adjust: @escaping (Bool) -> Void) -> some View {
+/// One knob. A drag moves the value by the pointer's travel from where the knob was when the
+/// drag began, so grabbing it off-centre, or clicking it, changes nothing.
+private struct RangeKnob: View {
+    let label: String
+    @Binding var value: Float
+    let hzPerPoint: Float
+    let size: CGFloat
+    /// Keeps a new value within the range and clear of the other knob.
+    let clamp: (Float) -> Float
+
+    /// The value when the current drag began; resets by itself if the drag is cancelled.
+    @GestureState private var dragStart: Float?
+
+    var body: some View {
         Circle()
             .fill(.white)
             .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 1))
             .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
-            .frame(width: knob, height: knob)
-            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named("band"))
-                .onChanged { drag($0.location.x) })
+            .frame(width: size, height: size)
+            .gesture(DragGesture(minimumDistance: 0)
+                .updating($dragStart) { drag, start, _ in
+                    if start == nil { start = value }
+                    guard let from = start,
+                          let moved = BandPass.dragged(from: from, by: drag.translation.width,
+                                                       hzPerPoint: hzPerPoint) else { return }
+                    let next = clamp(moved)
+                    if next != value { value = next }
+                })
             .accessibilityElement()
             .accessibilityLabel(label)
-            .accessibilityValue("\(Int(value.wrappedValue.rounded())) hertz")
+            .accessibilityValue("\(Int(value.rounded())) hertz")
             .accessibilityAdjustableAction { direction in
                 switch direction {
-                case .increment: adjust(true)
-                case .decrement: adjust(false)
+                case .increment: value = clamp(value + BandPass.step)
+                case .decrement: value = clamp(value - BandPass.step)
                 @unknown default: break
                 }
             }
-            .position(x: x, y: 11)
     }
 }

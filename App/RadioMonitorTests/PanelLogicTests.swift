@@ -112,6 +112,83 @@ struct PanelLogicTests {
         }
     }
 
+    @Test func shortcutDuringHoldWins() {
+        withDefaults { defaults, _ in
+            let engine = FakeEngine()
+            let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults))
+            // Off: the shortcut does nothing.
+            model.toggleBypass()
+            #expect(model.bypass == false)
+
+            model.setOn(true)
+            model.toggleBypass()
+            #expect(model.bypass)
+            model.toggleBypass()
+            #expect(model.bypass == false)
+
+            // Toggled during a hold: the release keeps the toggled value.
+            model.beginHoldToCompare()
+            #expect(model.bypass)
+            model.toggleBypass()
+            #expect(model.bypass == false)
+            #expect(model.isHoldingCompare)
+            model.endHoldToCompare()
+            #expect(model.bypass == false)
+            #expect(model.isHoldingCompare == false)
+
+            // Toggled twice during a hold: still the shortcut's value on release.
+            model.beginHoldToCompare()
+            model.toggleBypass()
+            model.toggleBypass()
+            model.endHoldToCompare()
+            #expect(model.bypass)
+            #expect(engine.lastParams?.compare == 1)
+
+            // The next hold restores normally again.
+            model.toggleBypass()
+            model.beginHoldToCompare()
+            model.endHoldToCompare()
+            #expect(model.bypass == false)
+        }
+    }
+
+    @Test func nrMaskedInUnavailableProfile() {
+        withDefaults { defaults, _ in
+            let engine = FakeEngine()
+            engine.state = .running
+            engine.nrStatus = .ready(.standard)
+            let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults))
+            model.setOn(true)
+            #expect(engine.lastParams?.nr_on == 1)       // Voice
+            #expect(model.iconForm == .monitoringNROn)
+
+            // A stored CW profile with NR on (edited, or from an older build).
+            model.selectProfile(named: "CW")
+            model.editCurrentProfile { $0.nrOn = true }
+            #expect(model.currentProfile.nrOn)                        // the stored value is kept
+            #expect(engine.lastParams?.nr_on == 0)       // but never runs
+            #expect(model.iconForm == .monitoringNROff)
+            #expect(model.statusLine.detail.hasPrefix("Noise reduction off · "))
+            // A failed model does not matter where NR cannot run.
+            engine.onNRStatusChange?(.failed(reason: "x", active: nil))
+            #expect(model.iconForm == .monitoringNROff)
+            #expect(model.statusLine.word == "Monitoring")
+            // Off and on again: still masked in the first push.
+            model.setOn(false)
+            model.setOn(true)
+            #expect(engine.lastParams?.nr_on == 0)
+        }
+    }
+
+    @Test func bandDragKeepsValueOnClick() {
+        // A click (no movement) changes nothing, even an off-grid custom value.
+        #expect(BandPass.dragged(from: 333, by: 0, hzPerPoint: 12) == nil)
+        // Movement is relative to the value at the start, snapped to the step.
+        #expect(BandPass.dragged(from: 300, by: 5, hzPerPoint: 12) == 350)     // 360 -> 350
+        #expect(BandPass.dragged(from: 300, by: -2, hzPerPoint: 12) == 300)    // 276 -> 300
+        #expect(BandPass.dragged(from: 2700, by: -10, hzPerPoint: 12) == 2600) // 2580 -> 2600
+    }
+
     @Test func modelListsOutputsWithoutTheRadio() {
         withDefaults { defaults, _ in
             let list = FakeDeviceList()

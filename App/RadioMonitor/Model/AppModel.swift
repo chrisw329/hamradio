@@ -7,8 +7,10 @@ import RadioEngine
 /// through `EngineControlling`.
 ///
 /// The params pushed to the engine are always
-/// `currentProfile.params(inputGainDb: 0, outputGainDb: settings.volumeDb, compare: bypass)`,
-/// pushed on every change that affects them and once before each `start()`.
+/// `effectiveProfile.params(inputGainDb: 0, outputGainDb: settings.volumeDb, compare: bypass)`,
+/// pushed on every change that affects them and once before each `start()`. The effective
+/// profile is the current one with noise reduction masked off where it is unavailable (CW,
+/// AM, Raw), whatever the stored profile says.
 @MainActor @Observable
 final class AppModel {
     /// Saved on every change. Device and model changes reach the engine; profile, selection
@@ -32,6 +34,8 @@ final class AppModel {
     var isHoldingCompare: Bool { bypassBeforeHold != nil }
     /// `bypass` as it was when the hold began; nil when not holding.
     private var bypassBeforeHold: Bool?
+    /// The shortcut toggled bypass during the hold: the release keeps its value.
+    @ObservationIgnored private var bypassToggledDuringHold = false
 
     /// The devices last read by `refreshDevices()`.
     private(set) var devices: [AudioDevice] = []
@@ -171,15 +175,26 @@ final class AppModel {
     func beginHoldToCompare() {
         guard isOn, bypassBeforeHold == nil else { return }
         bypassBeforeHold = bypass
+        bypassToggledDuringHold = false
         bypass = true
     }
 
     /// "Hold to compare" released: bypass returns to what it was before the press, so a hold
-    /// while the shortcut has bypass on leaves it on.
+    /// while the shortcut has bypass on leaves it on. If the shortcut toggled bypass during
+    /// the hold, its value stays.
     func endHoldToCompare() {
         guard let prior = bypassBeforeHold else { return }
         bypassBeforeHold = nil
-        bypass = prior
+        if !bypassToggledDuringHold { bypass = prior }
+        bypassToggledDuringHold = false
+    }
+
+    /// The bypass toggle (the global shortcut, and the compare control's accessibility
+    /// action). Does nothing while off.
+    func toggleBypass() {
+        guard isOn else { return }
+        if bypassBeforeHold != nil { bypassToggledDuringHold = true }
+        bypass.toggle()
     }
 
     /// Restarts the engine with the current params (the panel's "Try now"). Does nothing
@@ -196,12 +211,12 @@ final class AppModel {
     /// The menu-bar icon's drawing for the current state.
     var iconForm: IconForm {
         RadioMonitor.iconForm(state: effectiveState(state, isOn: isOn), nrStatus: nrStatus,
-                              nrOn: currentProfile.nrOn, bypass: bypass)
+                              nrOn: effectiveProfile.nrOn, bypass: bypass)
     }
 
     /// The panel's status marker, words and action for the current state.
     var statusLine: StatusLine {
-        RadioMonitor.statusLine(state: state, isOn: isOn, nrStatus: nrStatus, nrOn: currentProfile.nrOn,
+        RadioMonitor.statusLine(state: state, isOn: isOn, nrStatus: nrStatus, nrOn: effectiveProfile.nrOn,
                                 bypass: bypass, latencyMs: latencyMs,
                                 inputName: settings.input?.name ?? "", outputName: outputName)
     }
@@ -227,6 +242,13 @@ final class AppModel {
 
     // MARK: - Private
 
+    /// The current profile as it runs: noise reduction off where it is unavailable.
+    private var effectiveProfile: Profile {
+        var p = currentProfile
+        if !nrAvailability(profile: p).available { p.nrOn = false }
+        return p
+    }
+
     private var outputName: String {
         if case .device(let ref) = settings.output { return ref.name }
         return ""
@@ -243,7 +265,7 @@ final class AppModel {
     }
 
     private func pushParams() {
-        engine.setParams(currentProfile.params(inputGainDb: 0, outputGainDb: settings.volumeDb, compare: bypass))
+        engine.setParams(effectiveProfile.params(inputGainDb: 0, outputGainDb: settings.volumeDb, compare: bypass))
     }
 
     private func settingsChanged(from old: AppSettings) {

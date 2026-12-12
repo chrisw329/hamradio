@@ -34,6 +34,14 @@ enum BandPass {
     static let step: Float = 50
     /// The narrowest band the slider allows.
     static let minimumWidth: Float = 100
+
+    /// A knob dragged `dx` points from where it was when the drag began, snapped to `step`;
+    /// nil while it has not moved, so a click never changes (or snaps) the value. The caller
+    /// clamps to the range and the other knob.
+    static func dragged(from start: Float, by dx: CGFloat, hzPerPoint: Float) -> Float? {
+        guard dx != 0 else { return nil }
+        return ((start + Float(dx) * hzPerPoint) / step).rounded() * step
+    }
 }
 
 /// The noise-reduction strength slider: 0 to 100, with a mark at the shipped 38.

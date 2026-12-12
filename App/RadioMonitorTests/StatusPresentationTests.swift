@@ -193,6 +193,7 @@ struct StatusPresentationTests {
         #expect(StatusAction.chooseOutput.title == "Choose output…")
         #expect(StatusAction.openPrivacySettings.title == "Open System Settings")
         #expect(StatusAction.showDetails.title == "Show details")
+        #expect(StatusAction.hideDetailsTitle == "Hide details")
         #expect(StatusAction.chooseInput.title == "Choose an input…")
         #expect(StatusAction.privacySettingsURL.absoluteString
                 == "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")

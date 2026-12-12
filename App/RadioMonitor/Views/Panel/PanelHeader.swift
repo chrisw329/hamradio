@@ -23,11 +23,15 @@ struct PanelHeader: View {
                     .toggleStyle(.switch)
                     .labelsHidden()
             }
-            HStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 StatusMarkerView(marker: line.marker)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
                 Text(line.word).fontWeight(.semibold)
                 if inline {
-                    Text(line.detail).foregroundStyle(.secondary).lineLimit(1)
+                    Text(line.detail)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .font(.system(size: 13))
@@ -41,7 +45,9 @@ struct PanelHeader: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let action = line.action {
                     Button { perform(action) } label: {
-                        Text(action.title).fontWeight(.semibold).frame(maxWidth: .infinity)
+                        Text(action == .showDetails && showingDetails ? StatusAction.hideDetailsTitle : action.title)
+                            .fontWeight(.semibold)
+                            .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)

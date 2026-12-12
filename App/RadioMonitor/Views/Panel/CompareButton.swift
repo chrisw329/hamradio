@@ -1,9 +1,14 @@
 import SwiftUI
 
 /// "Hold to compare": unfiltered audio while pressed, back to what it was on release. It
-/// shares `AppModel.bypass` with the global shortcut.
+/// shares `AppModel.bypass` with the global shortcut. VoiceOver cannot press and hold, so its
+/// action toggles bypass instead.
 struct CompareButton: View {
     let model: AppModel
+
+    /// True while pressed. Gesture state resets by itself when the gesture ends or is
+    /// cancelled, so a lost mouse-up cannot leave the audio unfiltered.
+    @GestureState private var pressing = false
 
     var body: some View {
         let holding = model.isHoldingCompare
@@ -16,14 +21,17 @@ struct CompareButton: View {
             .overlay(shape.strokeBorder(holding ? Color.clear : PanelStyle.offGrey,
                                         style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
             .contentShape(shape)
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { _ in model.beginHoldToCompare() }
-                .onEnded { _ in model.endHoldToCompare() })
+            .gesture(DragGesture(minimumDistance: 0).updating($pressing) { _, state, _ in state = true })
+            .onChange(of: pressing) { _, pressed in
+                if pressed { model.beginHoldToCompare() } else { model.endHoldToCompare() }
+            }
+            .disabled(!model.isOn)
             .opacity(model.isOn ? 1 : 0.45)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Hold to compare")
-            .accessibilityValue(holding ? "Hearing unfiltered audio" : "")
-            .accessibilityHint("Plays the unfiltered audio while held.")
+            .accessibilityLabel("Compare with unfiltered audio")
+            .accessibilityValue(model.bypass ? "Unfiltered" : "Filtered")
+            .accessibilityHint("Hold to hear the unfiltered audio. With VoiceOver, activate to switch.")
             .accessibilityAddTraits(.isButton)
+            .accessibilityAction { model.toggleBypass() }
     }
 }

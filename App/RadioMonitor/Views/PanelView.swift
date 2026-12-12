@@ -5,6 +5,10 @@ import SwiftUI
 struct PanelView: View {
     let model: AppModel
 
+    /// Whether the panel's window is on screen. The window's occlusion state backs up
+    /// appear/disappear, which a menu-bar window may not report on every close.
+    @State private var windowVisible = true
+
     var body: some View {
         VStack(spacing: 0) {
             PanelHeader(model: model)
@@ -29,8 +33,10 @@ struct PanelView: View {
         }
         .frame(width: PanelStyle.width)
         .tint(PanelStyle.accent)
-        // Meters every 100 ms, only while the panel is on screen: the task ends when it closes.
-        .task {
+        // Meters every 100 ms, only while the panel is on screen: the task ends when it closes
+        // or its window is ordered out.
+        .task(id: windowVisible) {
+            guard windowVisible else { return }
             while !Task.isCancelled {
                 if model.isOn { model.refreshMeters() }
                 try? await Task.sleep(for: .milliseconds(100))
@@ -40,5 +46,10 @@ struct PanelView: View {
         .onChange(of: model.state) { model.refreshDevices() }
         // A release the panel never saw (it closed mid-hold) must not leave the audio unfiltered.
         .onDisappear { model.endHoldToCompare() }
+        .onWindowVisibilityChange { visible in
+            if !visible { model.endHoldToCompare() }
+            if visible != windowVisible { windowVisible = visible }
+            if visible { model.refreshDevices() }
+        }
     }
 }
