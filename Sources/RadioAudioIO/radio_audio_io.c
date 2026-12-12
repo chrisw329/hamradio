@@ -254,12 +254,13 @@ static void *worker_main(void *arg)
         uint64_t t0 = mach_absolute_time();
         rdsp_chain_process(io->chain, blk, blk);
         uint64_t ticks = mach_absolute_time() - t0;
-        /* Stored before the block counts as processed, so a reader that has
-           seen the count also sees this block's time. */
+        /* Stored before the block counts as processed; the release increment
+           pairs with the acquire load in raio_blocks_processed, so a reader
+           that has seen the count also sees this block's time. */
         max_raise(&io->blk_max, ticks);
         atomic_fetch_add_explicit(&io->blk_sum, ticks, memory_order_relaxed);
         atomic_fetch_add_explicit(&io->blk_count, 1, memory_order_relaxed);
-        atomic_fetch_add_explicit(&io->blocks_processed, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&io->blocks_processed, 1, memory_order_release);
         /* Playback backlog (zeros played during a hiccup, real audio queued behind):
            discard produced blocks until the fill is back at the pre-fill target, so
            latency re-centres instead of ratcheting up. */
@@ -647,7 +648,7 @@ unsigned long long raio_output_callback_count(const raio *io)
 
 unsigned long long raio_blocks_processed(const raio *io)
 {
-    return atomic_load_explicit(&((raio *)io)->blocks_processed, memory_order_relaxed);
+    return atomic_load_explicit(&((raio *)io)->blocks_processed, memory_order_acquire);
 }
 
 unsigned long long raio_capture_overruns(const raio *io)
