@@ -36,7 +36,12 @@ extern "C" {
    Slow (tens of ms: it plans FFTs and loads every model), so never call it
    on the worker. Creation and destruction hold one process-wide lock, since
    FFTW's planner is not thread-safe; both are safe from any non-worker
-   thread. */
+   thread.
+   Model override: on every create, WDSP looks for wdsp_nnr_0.bin through
+   wdsp_nnr_3.bin in the process's current working directory and prefers each
+   file it finds over the built-in model for that slot. The app runs with cwd
+   "/", so normally none is found; a command-line tool started from a
+   directory holding such files loads them instead. */
 rdsp_nr_engine *rdsp_nnr_create(int model);
 
 #ifdef __cplusplus

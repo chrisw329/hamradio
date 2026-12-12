@@ -24,3 +24,5 @@ file named `main.c` as an executable, so `wdsp/upstream/main.c` is excluded and 
 verbatim.
 
 `Sources/RadioNNR` (GPL-3.0-or-later) wraps WDSP's neural noise reduction as an `rdsp_nr_engine`.
+Every NNR create loads `wdsp_nnr_0.bin`…`wdsp_nnr_3.bin` from the process's working directory, when
+present, in place of the built-in models (the app runs with cwd `/`); see `radionnr.h`.

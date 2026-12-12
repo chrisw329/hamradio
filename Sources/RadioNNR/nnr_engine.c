@@ -14,6 +14,9 @@
    destroy transforms. Every create and destroy in the process holds this. */
 static pthread_mutex_t nnr_lock = PTHREAD_MUTEX_INITIALIZER;
 
+/* NNR's model slots: 0/1 speech, 2/3 CW (NNET_NSLOTS upstream). */
+#define NNR_SLOTS 4
+
 #define DEFAULT_STRENGTH 38.0f
 
 /* Strength 0..100 maps linearly onto mask floor -10..-50 dB. NaN means the
@@ -24,6 +27,25 @@ static double floor_db(float strength)
     if (strength < 0.0f) strength = 0.0f;
     if (strength > 100.0f) strength = 100.0f;
     return -10.0 - 0.4 * (double)strength;
+}
+
+/* True when `slot` holds a usable model, leaving the block on it.
+   setModel_nnr returns the slot it stays on when the requested one holds no
+   model, and a new block starts on the lowest loaded slot, or on slot 0 when
+   none is loaded. So setModel_nnr(nnr, 0) == 0 alone does not prove Standard
+   is there. setModel_nnr only switches to a loaded slot: moving to any other
+   loaded slot and back proves `slot` is loaded. Fails closed if no other slot
+   is loaded (the vendored build carries all four). setModel_nnr only swaps
+   pointers and resets state; it does not plan FFTs, so no lock is needed.
+   (getNNRTrainingBand cannot tell: it also returns 0 for a loaded model that
+   declares no training band, which is true of the built-in speech models.) */
+static int slot_loaded(NNR nnr, int slot)
+{
+    if (setModel_nnr(nnr, slot) != slot) return 0;
+    for (int k = 0; k < NNR_SLOTS; k++)
+        if (k != slot && setModel_nnr(nnr, k) == k)
+            return setModel_nnr(nnr, slot) == slot;
+    return 0;
 }
 
 typedef struct {
@@ -88,8 +110,8 @@ rdsp_nr_engine *rdsp_nnr_create(int model)
         free(s);
         return NULL;
     }
-    if (setModel_nnr(s->nnr, model) != model) {
-        nnr_destroy(s);   /* frees s too, so only e remains */
+    if (!slot_loaded(s->nnr, model)) {
+        nnr_destroy(s);   /* destroys under nnr_lock and frees s, so only e remains */
         free(e);
         return NULL;
     }
