@@ -76,17 +76,18 @@ final class FakeFactory: NREngineFactory {
         #expect(r.io.offers.map { fake($0).model } == [.premium])
     }
 
-    @Test func modelChangeOffersNewEngine() async {
+    @Test func modelChangeOffersNewEngine() async throws {
         let r = Rig(nrFactory: FakeFactory())
         await r.startRunning()
         await r.engine.nrSettled()
         #expect(r.engine.nrStatus == .ready(.premium))
+        try #require(r.io.offers.count == 1)
         let premium = fake(r.io.offers[0])     // read now: the engine frees the box below
         r.engine.nrModel = .standard
         #expect(r.engine.nrStatus == .loading(.standard))
         await r.engine.nrSettled()
         #expect(r.engine.nrStatus == .ready(.standard))
-        #expect(r.io.offers.count == 2)
+        try #require(r.io.offers.count == 2)
         let standard = fake(r.io.offers[1])
         #expect(premium.model == .premium)
         #expect(standard.model == .standard)
@@ -95,7 +96,7 @@ final class FakeFactory: NREngineFactory {
         #expect(standard.destroyed.load(ordering: .relaxed) == 0)
     }
 
-    @Test func staleCreationIsDropped() async {
+    @Test func staleCreationIsDropped() async throws {
         let gate = DispatchSemaphore(value: 0)
         let factory = FakeFactory(premiumGate: gate)
         let r = Rig(nrFactory: factory)
@@ -107,7 +108,8 @@ final class FakeFactory: NREngineFactory {
         gate.signal()
         await r.engine.nrSettled()
         #expect(r.engine.nrStatus == .ready(.standard))
-        #expect(r.io.offers.map { fake($0).model } == [.standard])
+        try #require(r.io.offers.count == 1)    // before fake(): a displaced box is already freed
+        #expect(fake(r.io.offers[0]).model == .standard)
         let made = factory.made.withLock { $0 }
         let premium = made.filter { $0.model == .premium }
         #expect(premium.count == 1)
@@ -135,14 +137,14 @@ final class FakeFactory: NREngineFactory {
     }
 
     /// stop() keeps the installed engine warm, and a later start() does not load another.
-    @Test func stopKeepsEngineAndRestartDoesNotReload() async {
+    @Test func stopKeepsEngineAndRestartDoesNotReload() async throws {
         let r = Rig(nrFactory: FakeFactory())
         await r.startRunning()
         await r.engine.nrSettled()
         r.engine.stop()
         await r.startRunning()
         await r.engine.nrSettled()
-        #expect(r.io.offers.count == 1)
+        try #require(r.io.offers.count == 1)
         #expect(fake(r.io.offers[0]).destroyed.load(ordering: .relaxed) == 0)
         #expect(r.engine.nrStatus == .ready(.premium))
     }
