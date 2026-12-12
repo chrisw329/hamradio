@@ -634,6 +634,8 @@ Approach, the parts the signatures do not determine:
 
 ## Phase 5: Finish (outline)
 
+- Demo for gauging interest (owner, 2026-12-11): screenshots of the icon, panel (monitoring and a needs-attention state) and Settings, and a short screen-recorded video with the radio audio captured, showing on/off, a weak signal with noise reduction off then on, the bypass shortcut, and unplug/replug recovery. Check frames for personal details before sharing. If people want the app itself, it must be offered with source under the GPL (spec section 7).
+
 - Persist settings and profiles; "Open at login" through `SMAppService.mainApp`, off by default; "Start monitoring when the app opens", off by default.
 - Install to `/Applications`; confirm the audio-input permission survives a rebuild.
 - A 24-hour soak test with at least one unplug and replug.
