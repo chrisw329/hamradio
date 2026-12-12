@@ -106,3 +106,25 @@ Both models failed check 13, so the problem was not compute margin. A profile sh
 | Block time, max | 8.5 ms | 3.9 ms | (block period 5.33 ms; playback cushion 10.7 ms) |
 
 Owner verdict on live audio (2026-12-11, nets on 40 m and 80 m): Standard is the default; Premium stays available, labelled "Experimental". Standard also uses about two thirds of Premium's CPU and has a quarter of the worst-case block time.
+
+### Overnight run (build d4d7e14, Standard)
+
+The CLI monitor kept running from 2026-12-11 20:33 to 2026-12-12 11:55 (about 15.4 hours, stats every 10 s). Totals: 0 overruns, 10 underruns, spaced evenly about 75–95 minutes apart; latencyMs stayed 68–78 with no upward trend. The even spacing points at slow clock drift between the Digirig and the Mac's output rather than CPU load. This overturns the Phase 2 "no drift correction needed" decision, which rested on a 42-minute run. To look at before the Phase 5 soak.
+
+## Phase 4 checks (menu-bar app)
+
+Plan: `docs/superpowers/plans/2026-12-11-menu-bar-app.md`, Task 27. Release build of 78f19f8 run from `~/Applications/RadioMonitor.app` by the owner, 2026-12-12, radio on a live net.
+
+| Check | Result |
+|---|---|
+| First run: explanation, microphone prompt, then Monitoring | PASS |
+| Status reads "Not monitoring" when off and "Monitoring" when on; menu-bar icon changes | PASS |
+| Input and output meters move | PASS |
+| Profile switching | PASS |
+| Band-pass knobs | PASS |
+| Hold to compare | PASS |
+| ⌃⌥⌘F bypass from another app | PASS |
+| Close and reopen the panel: picks up as if it had stayed open | PASS |
+| Standard ⇄ Premium switch in Settings | PASS; owner: Premium "almost sounds better on weak signals… just cleaner voice", more testing later |
+| Unplug and replug the Digirig: recovers by itself | PASS |
+| Login item, dark mode, accessibility title, switching the Mac's output | Not checked yet; carried to Phase 5 |
