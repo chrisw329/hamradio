@@ -12,7 +12,7 @@ struct NoiseReductionTab: View {
                 Picker("Model", selection: Binding(get: { model.settings.nrModel }, set: { model.setNRModel($0) })) {
                     ForEach(NRModel.allCases, id: \.self) { m in
                         let option = nrModelOption(m)
-                        (Text(option.title) + Text(" — \(option.detail)").foregroundStyle(.secondary)).tag(m)
+                        Text("\(option.title)\(Text(" — \(option.detail)").foregroundStyle(.secondary))").tag(m)
                     }
                 }
                 .pickerStyle(.radioGroup)

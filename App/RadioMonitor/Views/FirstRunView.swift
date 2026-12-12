@@ -17,7 +17,7 @@ struct FirstRunView: View {
             Text("Your radio’s audio arrives through the Digirig as a sound input, so macOS will ask to allow “microphone” access. Radio Monitor only listens to the radio interface you choose and plays it on this Mac. Nothing is recorded or sent anywhere.")
                 .font(.system(size: 13))
                 .lineSpacing(3)
-                .foregroundStyle(Color(red: 0x3A / 255, green: 0x3A / 255, blue: 0x3C / 255))
+                .foregroundStyle(.primary.opacity(0.85))      // the design's #3A3A3C, readable in dark mode too
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Spacer()
