@@ -31,6 +31,24 @@ private func hangingEngine() -> UnsafeMutablePointer<rdsp_nr_engine> {
     return e
 }
 
+/// A malloc'd noise-reduction engine whose `process` busy-waits for at least 1.05 ms per block.
+private func slowEngine() -> UnsafeMutablePointer<rdsp_nr_engine> {
+    let e = malloc(MemoryLayout<rdsp_nr_engine>.size)!.bindMemory(to: rdsp_nr_engine.self, capacity: 1)
+    e.initialize(to: rdsp_nr_engine(
+        state: nil,
+        latency_frames: nil,
+        set_strength: nil,
+        process: { _, _, out in
+            let deadline = DispatchTime.now().uptimeNanoseconds + 1_050_000
+            while DispatchTime.now().uptimeNanoseconds < deadline {}
+            for i in 0..<Int(RDSP_BLOCK) { out![i] = 0 }
+        },
+        reset: nil,
+        destroy: nil
+    ))
+    return e
+}
+
 /// Polls `condition` every millisecond for up to `timeout` seconds.
 private func waitUntil(timeout: Double, _ condition: () -> Bool) -> Bool {
     let deadline = Date().addingTimeInterval(timeout)
@@ -94,5 +112,39 @@ private let ringFrames: Int32 = 8192
         #expect(seconds(elapsed) < 0.3)
         #expect(raio_is_poisoned(io) == 0)
         raio_destroy(io)
+    }
+
+    @Test func blockTimesAreReported() {
+        let capture = rdsp_ring_create(ringFrames)!
+        let playback = rdsp_ring_create(ringFrames)!
+        let chain = rdsp_chain_create()!
+        defer {
+            rdsp_chain_destroy(chain)
+            rdsp_ring_destroy(capture)
+            rdsp_ring_destroy(playback)
+        }
+        var p = rdsp_params_default()
+        p.nr_on = 1
+        rdsp_chain_set_params(chain, &p)
+        #expect(rdsp_chain_offer_nr_engine(chain, slowEngine()) == nil)
+        let io = raio_create(capture, playback, chain)!
+        defer { raio_destroy(io) }
+
+        #expect(raio_test_start_worker(io) == 0)
+        // 2560 frames, one block at a time: written at once they would exceed the worker's
+        // 2048-frame capture backlog limit and be dropped.
+        let block = [Float](repeating: 0.1, count: Int(RDSP_BLOCK))
+        for n in 1...10 {
+            #expect(rdsp_ring_write(capture, block, RDSP_BLOCK) == RDSP_BLOCK)
+            #expect(waitUntil(timeout: 2) { raio_blocks_processed(io) >= UInt64(n) })
+        }
+
+        var maxUs: Int32 = -1, meanUs: Int32 = -1
+        raio_block_time_us(io, &maxUs, &meanUs)
+        #expect(maxUs >= 900)
+        #expect(meanUs >= 900)
+        raio_block_time_us(io, &maxUs, &meanUs)
+        #expect(maxUs == 0)
+        raio_stop(io)
     }
 }

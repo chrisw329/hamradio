@@ -84,6 +84,10 @@ float raio_output_peak(raio *io);
    I/O buffer), in RDSP_RATE frames, as of the last successful start; 0 when
    stopped. */
 int   raio_device_latency_frames(const raio *io);
+/* Time the worker spent in rdsp_chain_process per block since the previous
+   call, in microseconds: the longest block and the mean (0 and 0 when no
+   block ran). Reads and resets. Control thread. */
+void  raio_block_time_us(raio *io, int *max_us, int *mean_us);
 
 /* The worker's playback backlog rule, pure (exposed for tests). Called with the
    playback ring fill before each processed block is written, and the previous

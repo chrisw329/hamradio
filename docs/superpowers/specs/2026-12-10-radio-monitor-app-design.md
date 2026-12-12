@@ -37,6 +37,7 @@ Why, as far as stated or evident:
 3. Neural noise reduction (NNR) for voice, if the spike in section 8 says it works on G90 audio.
 4. Classic filters that work regardless: band-pass, notch, a limiter for static crashes, an output limiter.
 5. Hold-to-compare, so filtered and unfiltered audio can be compared instantly.
+6. A global keyboard shortcut to bypass the filters temporarily (owner request, 2026-12-11). It works when the app is not in front, and is a toggle by default: press once to hear unfiltered audio, press again to return. It uses the same delay-matched path as hold-to-compare, so there is no jump. The key can be changed in Settings. Default ⌃⌥⌘F unless the owner picks another.
 6. Never silently dead: notice a lost or stalled input within 2 seconds, show it, and resume on its own when the Digirig returns.
 7. Choose the input and output device, and remember the choice.
 
