@@ -21,6 +21,8 @@
 - Model slots: Standard = 0, Premium = 1. Default model: Premium. CW slots (2, 3) are not used.
 - Noise reduction is voice-only: the CW, AM and Raw profiles keep `nrOn: false`.
 - Delay budget with noise reduction on: `latencyMs` under 150.
+- Timing-sensitive tests (wall-clock bounds) live in suites marked `.serialized` and are run alone with `--no-parallel`; they are never part of a `--sanitize=thread` run.
+- Subagents never start, stop or rebuild-over a running `radiomonitor-cli`, and never play audio; the controller owns the live monitor and the hardware checks.
 
 ## Review Focus
 
@@ -37,7 +39,7 @@
 **Files:**
 - Modify: `Sources/RadioAudioIO/radio_audio_io.c`, `Sources/RadioAudioIO/include/radio_audio_io.h`
 - Modify: `Sources/RadioEngine/AudioIO.swift` (`CoreAudioIO.deinit`), `Sources/RadioEngine/Engine.swift` (reason text)
-- Test: `Tests/RadioEngineTests/WorkerStopTests.swift`
+- Test: `Tests/RadioEngineTests/WorkerStopTests.swift` (suite `.serialized`)
 
 **Interfaces:**
 - Produces (header):
@@ -49,9 +51,9 @@
 - `Engine`: `start` returning `RAIO_ERR_HUNG` → `ioFailed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor.")`.
 
 - [ ] **Step 1: Write the failing tests** in `WorkerStopTests.swift`, against the real `raio` with rings and a chain made in the test:
-  - `hungWorkerStopIsBounded`: install a fake NR engine (offered through the existing `rdsp_chain_set_nr_engine` before the worker starts; Task 15 replaces that call later) whose `process` spins with `usleep(1000)` until a test-global atomic flag is released. Set `nr_on = 1`, `raio_test_start_worker`, write 256 frames to the capture ring, wait until the engine reports it has been entered. Then time `raio_stop`: `#expect(elapsed < 0.4)`, `#expect(raio_is_poisoned(io) == 1)`, `#expect(raio_start(io, 0, 0) == RAIO_ERR_HUNG)`. Release the flag. Do not destroy the io, chain or rings.
-  - `normalWorkerStopsCleanly`: no engine. `raio_test_start_worker`, write 1024 frames, wait until `raio_blocks_processed >= 4`, `raio_stop` takes under 0.1 s, `raio_is_poisoned == 0`, and `raio_destroy` succeeds.
-- [ ] **Step 2: Run** `swift test --filter WorkerStopTests`. Expected: FAIL (symbols missing).
+  - `hungWorkerStopIsBounded`: install a fake NR engine (offered through the existing `rdsp_chain_set_nr_engine` before the worker starts; Task 15 replaces that call later) whose `process` spins with `usleep(1000)` until a test-global atomic flag is released. Set `nr_on = 1`, `raio_test_start_worker`, write 256 frames to the capture ring, wait until the engine reports it has been entered. Then time `raio_stop`: `#expect(elapsed < 0.6)`, `#expect(raio_is_poisoned(io) == 1)`, `#expect(raio_start(io, 0, 0) == RAIO_ERR_HUNG)`. Release the flag. Do not destroy the io, chain or rings.
+  - `normalWorkerStopsCleanly`: no engine. `raio_test_start_worker`, write 1024 frames, wait until `raio_blocks_processed >= 4`, `raio_stop` takes under 0.3 s, `raio_is_poisoned == 0`, and `raio_destroy` succeeds.
+- [ ] **Step 2: Run** `swift test --no-parallel --filter WorkerStopTests`. Expected: FAIL (symbols missing).
 - [ ] **Step 3: Implement** the header items above in `radio_audio_io.c`. `worker_done` is cleared before `pthread_create` in both start paths.
 - [ ] **Step 4: Implement** the `CoreAudioIO.deinit` and `Engine` reason changes. Add an `EngineTests` case `hungStartFails`: the fake `AudioIO` returns -2 from `start` → state `.failed(reason:)` with the exact text above.
 - [ ] **Step 5: Run** `swift test`. Expected: all pass (previous 42 engine + 27 DSP tests, plus the new ones).
@@ -60,7 +62,7 @@
 ### Task 15: Engine hand-off across threads, and click-free switching
 
 **Files:**
-- Modify: `Sources/RadioDSP/include/radiodsp.h`, `Sources/RadioDSP/chain.c`
+- Modify: `Sources/RadioDSP/include/radiodsp.h`, `Sources/RadioDSP/chain.c`, `Sources/RadioAudioIO/radio_audio_io.c` (one call to `rdsp_chain_reset_audio` in `raio_start`)
 - Modify: `Tests/RadioDSPTests/ChainTests.swift` (move existing engine tests to the new API), `Tests/RadioEngineTests/WorkerStopTests.swift` (the install call)
 - Test: `Tests/RadioDSPTests/ChainEngineTests.swift`
 
@@ -74,7 +76,8 @@
   - Worker, at block start, after picking up params: if the pending slot is non-NULL **and** the retired slot is NULL, exchange pending with NULL. If the new pointer equals the installed one, ignore it (offering the installed engine again is a no-op, not a use-after-free). Otherwise the installed engine moves to retired, the new one is installed: read `latency_frames` once (clamped 0…`RDSP_MAX_DELAY`), call `set_strength(current strength)` and `reset`.
   - `rdsp_chain_destroy` frees the installed, pending and retired engines (the caller has stopped the worker).
   - Header text must say that `set_strength`, `reset` and `process` run on the worker inside `rdsp_chain_process`, and that `set_params` is lock-free for up to 7 concurrent writers.
-- Click-free switching (spec 6.4 sub-states; Review Focus 2). The chain's output is one of three paths: **dry** (the processed path before noise reduction), **nr** (engine output), **compare** (delay-matched raw, as today). On a block where the selected path differs from the previous block's, or where the engine was swapped while noise reduction is on, the output is a linear crossfade across that one block from the old path's buffer to the new one: `out[i] = old[i] * (1 - w) + new[i] * w` with `w = (i + 1) / 256`. Both buffers are computed for that block. When turning noise reduction off, the engine runs one last block. When swapping engines while on, the outgoing engine runs this block, then the incoming one, and only then is the outgoing one retired. Turning on resets the engine, so its first ~51 ms are silence: the fade goes dry → silence → delayed audio, which is intended.
+- Click-free switching (spec 6.4 sub-states; Review Focus 2). The chain's output is one of three paths: **dry** (the processed path before noise reduction), **nr** (engine output), **compare** (delay-matched raw, as today). On a block where the selected path differs from the previous block's, or where the engine was swapped while noise reduction is on, the output is a linear crossfade across that one block from the old path's buffer to the new one: `out[i] = old[i] * (1 - w) + new[i] * w` with `w = (i + 1) / 256`. Both buffers are computed for that block. When turning noise reduction off, the engine runs one last block. When swapping engines while on, the outgoing engine runs this block, then the incoming one, and only then is the outgoing one retired. Turning on resets the engine, so its first ~51 ms are silence: the fade goes dry → silence → delayed audio, which is intended. A change of the compare delay while `compare` is held (NR toggled or engine swapped during compare) is also a path change and is crossfaded the same way.
+- `void rdsp_chain_reset_audio(rdsp_chain *c);`: any thread; sets an atomic flag the worker acts on at the next block start: clears the compare delay line, resets the installed engine (`reset`) and the filter states. `raio_start` calls it before starting the worker, so no pre-restart audio plays after a replug or an output switch.
 
 - [ ] **Step 1: Write the failing tests** in `ChainEngineTests.swift`. Fake engines are `malloc`'d `rdsp_nr_engine`s whose state counts calls (as in `ChainTests.swift`'s `FakeEngineState`), plus a `destroyCalls` counter:
   - `offeredEngineInstallsOnNextBlock`: offer → `latency_frames` not yet read → one `rdsp_chain_process` → `processCalls == 1` (with `nr_on`), `rdsp_chain_latency_frames == fake latency`.
@@ -89,11 +92,12 @@
   - `multiWriterParams` (Task 7 deferral): 4 threads `set_params` 10 000 times each while the worker processes. Writer k only ever writes `nr_strength = k * 10 + 1`; a fake engine records every `set_strength` value and the test checks each one is a value some writer wrote. Afterwards the test thread sets one final params value, and after one block it is the one applied.
   - `nrToggleHasNoStep`: 200 Hz sine at 0.5 in, all stages off except NR, fake engine with latency 0 whose output is all zeros. Toggle `nr_on` 0 → 1 → 0. Over the whole output, `max |out[i] - out[i-1]| < 0.02` (a hard switch would jump up to 0.5).
   - `engineSwapWhileOnHasNoStep`: the same signal; engine A passes input through, engine B outputs zeros; swap A → B while on → same bound.
-  - `compareToggleHasNoStep`: the same bound when toggling `compare` with NR on (pass-through engine, latency 2456).
+  - `compareToggleHasNoStep`: the same bound when toggling `compare` with NR on (pass-through engine, latency 2456), and when toggling `nr_on` while `compare` is held.
+  - `resetAudioClearsHistory`: feed 1 s of a 0.5 sine with compare on and latency 2456, call `rdsp_chain_reset_audio`, feed zeros: every output sample of the next 2456 frames is 0, and the engine's `resetCalls` went up by 1.
 - [ ] **Step 2: Run** `swift test --filter ChainEngineTests`. Expected: FAIL.
 - [ ] **Step 3: Implement** the hand-off and crossfade in `chain.c`. Move the existing tests in `ChainTests.swift` (`compareMatchesEngineDelay`, `nrOnWithoutEngineIsOff`) and Task 14's test to the offer API.
 - [ ] **Step 4: Run** `swift test`. Expected: all pass.
-- [ ] **Step 5: Run** `swift test --sanitize=thread --filter "ChainEngineTests|ChainTests"`. Expected: no reports.
+- [ ] **Step 5: Run** `swift test --sanitize=thread --filter "ChainEngineTests|ChainTests"` (no timing suites). Expected: no reports.
 - [ ] **Step 6: Commit** `feat(dsp): cross-thread NR engine hand-off with click-free switching`.
 
 ### Task 16: Build WDSP in the package, and the NNR engine
@@ -101,7 +105,7 @@
 **Files:**
 - Modify: `Package.swift`
 - Create: `Sources/RadioNNR/include/radionnr.h`, `Sources/RadioNNR/nnr_engine.c`
-- Test: `Tests/RadioNNRTests/NNRTests.swift`
+- Test: `Tests/RadioNNRTests/NNRTests.swift` (suite `NNRTests`) and `Tests/RadioNNRTests/NNRTimingTests.swift` (suite `NNRTiming`, `.serialized`)
 - Modify: `Vendor/README.md` (outside the verbatim copy: note how the package builds it, and point at `wdsp/AETHERSDR-PATCHES.md`, a parked Task 2 minor)
 
 **Interfaces:**
@@ -119,14 +123,15 @@
 - [ ] **Step 1: Write the failing tests** in `NNRTests.swift`:
   - `createsBothModels`: Standard and Premium create non-NULL, `latency_frames == 2456`, then free.
   - `carrierDrops15dB`: a steady 1 kHz sine at 0.3 for 3 s through Premium at strength 38. RMS of the last 1 s of output ≤ input RMS − 15 dB.
-  - `outputFiniteOnFixtures` (enabled only if `Fixtures/raw/voice-strong.wav` exists): every `Fixtures/raw/*.wav` through each model, all samples finite. Use the WAV reader `radiodsp-cli` uses, or AVAudioFile in the test.
-  - `rtfFits`: 10 s of white noise at 0.1. Standard total time ≤ 0.25 × 10 s and Premium ≤ 0.35 × 10 s, measured in the test build.
-  - `premiumWorstBlockFits`: over the same 10 s, the slowest single `process` call with Premium is under 8 ms. Print the max and the mean; record both in `docs/spike-results.md` under a "Live engine" heading.
+  - `outputFiniteOnFixtures` (enabled only if `Fixtures/raw/voice-strong.wav` exists): the first 10 s of every `Fixtures/raw/*.wav` through each model, all samples finite. Use the WAV reader `radiodsp-cli` uses, or AVAudioFile in the test.
+  - In `NNRTiming`: `rtfFits`: 10 s of white noise at 0.1. Standard total time ≤ 0.25 × 10 s and Premium ≤ 0.35 × 10 s, measured in the test build.
+  - In `NNRTiming`: `premiumWorstBlockFits`: over the same 10 s, the slowest single `process` call with Premium is under 8 ms. Print the max and the mean; record both in `docs/spike-results.md` under a "Live engine" heading.
   - `concurrentCreateIsSafe`: 4 threads each create and free 3 engines concurrently. All succeed (exercises the lock).
 - [ ] **Step 2: Run** `swift test --filter NNRTests`. Expected: FAIL.
 - [ ] **Step 3: Add** the targets to `Package.swift` and get `swift build` clean.
 - [ ] **Step 4: Implement** `nnr_engine.c`.
-- [ ] **Step 5: Run** `swift test`. Expected: all pass. If `premiumWorstBlockFits` fails, raise the playback pre-fill: make the pre-fill and the backlog bound in `radio_audio_io.c` 1024/2048 instead of 512/1024 while an engine is installed (a ruling, recorded). Do not change the test bound.
+- [ ] **Step 5: Run** `swift test --skip NNRTiming` (all pass), then `swift test --no-parallel --filter NNRTiming` alone (all pass). If `premiumWorstBlockFits` fails, do not change the bound and do not change buffer sizes: report DONE_WITH_CONCERNS with the measured max; the controller decides with the hardware check (Task 18 check 13).
+- [ ] **Step 5a: App-build smoke test.** In a scratch directory outside the repo, write a minimal xcodegen `project.yml` for a macOS 26 app target `NNRSmoke` that depends on the local package (`packages: RadioCore: path: ~/code/hamradio`) product `RadioNNR` (add a `.library(name: "RadioNNR", targets: ["RadioNNR"])` product), with a `main.swift` that calls `rdsp_nnr_create(1)` and frees it. `xcodegen generate` then `xcodebuild -scheme NNRSmoke build`. Expected: BUILD SUCCEEDED, and `otool -L` on the built binary lists no `libfftw3` dylib. If Xcode rejects the `unsafeFlags`, take the CMake fallback above. Record the result in the report; delete the scratch directory.
 - [ ] **Step 6: Commit** `feat(nnr): build WDSP in the package; NNR as an rdsp_nr_engine`.
 
 ### Task 17: Noise reduction in the engine and both command-line tools
@@ -167,10 +172,10 @@
 - [ ] **Step 2: Run** `swift test --filter NoiseReductionTests`. Expected: FAIL.
 - [ ] **Step 3: Implement** `NoiseReduction.swift`, the `AudioIO` additions and the `Engine` changes.
 - [ ] **Step 4: Implement** the CLI flags.
-- [ ] **Step 5: Run** `swift test`. Expected: all pass. Then run `swift build -c release`, and `.build/release/radiodsp-cli` on `Fixtures/raw/voice-weak.wav` with `--nr premium` and with `--nr off`. Expected: both write a file, and the NR one is quieter on its first 2 s of noise.
+- [ ] **Step 5: Run** `swift test`. Expected: all pass. Then run `swift build -c release` (the controller stops its live monitor before this task is dispatched), and `.build/release/radiodsp-cli` on `Fixtures/raw/voice-weak.wav` with `--nr premium` and with `--nr off`. Expected: both write a file, and the NR one is quieter on its first 2 s of noise.
 - [ ] **Step 6: Commit** `feat(engine): live NNR with model choice and status; CLI --nr/--strength`.
 
-### Task 18: Hardware check with noise reduction on
+### Task 18: Hardware check with noise reduction on (the controller runs this, not a subagent; the radio must be on in U-D or L-D with signals present)
 
 **Files:**
 - Modify: `docs/engine-test-results.md` (new section "Phase 3 checks"), `docs/superpowers/specs/2026-12-10-radio-monitor-app-design.md` (Voice profile row: model is a global setting, default Premium, 2026-12-11), and the 2026-12-10 plan's Phase 3 outline (point to this plan) and Task 12 watchdog text (parked: describe the input/output/worker watchdog actually built).
