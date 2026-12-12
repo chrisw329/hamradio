@@ -68,6 +68,8 @@ struct RangeSlider: View {
                 }
                 .position(x: x(high), y: 11)
             }
+            // Drags are measured here, not in the knob's own space, which moves with the knob.
+            .coordinateSpace(.named(RangeKnob.space))
         }
         .frame(height: 22)
         .disabled(!enabled)
@@ -85,8 +87,14 @@ private struct RangeKnob: View {
     /// Keeps a new value within the range and clear of the other knob.
     let clamp: (Float) -> Float
 
-    /// The value when the current drag began; resets by itself if the drag is cancelled.
-    @GestureState private var dragStart: Float?
+    /// The track's coordinate space, which stays put while the knob moves.
+    static let space = "band"
+
+    /// The value when the current drag began.
+    @State private var drag = KnobDrag()
+    /// True during a drag; resets by itself when the drag ends or is cancelled, which also
+    /// clears the start.
+    @GestureState private var dragging = false
 
     var body: some View {
         Circle()
@@ -94,15 +102,16 @@ private struct RangeKnob: View {
             .overlay(Circle().strokeBorder(Color.black.opacity(0.18), lineWidth: 1))
             .shadow(color: .black.opacity(0.2), radius: 1, y: 1)
             .frame(width: size, height: size)
-            .gesture(DragGesture(minimumDistance: 0)
-                .updating($dragStart) { drag, start, _ in
-                    if start == nil { start = value }
-                    guard let from = start,
-                          let moved = BandPass.dragged(from: from, by: drag.translation.width,
-                                                       hzPerPoint: hzPerPoint) else { return }
+            .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
+                .updating($dragging) { _, state, _ in state = true }
+                .onChanged { change in
+                    guard let moved = drag.update(current: value, translation: change.translation.width,
+                                                  hzPerPoint: hzPerPoint) else { return }
                     let next = clamp(moved)
                     if next != value { value = next }
-                })
+                }
+                .onEnded { _ in drag.end() })
+            .onChange(of: dragging) { _, now in if !now { drag.end() } }
             .accessibilityElement()
             .accessibilityLabel(label)
             .accessibilityValue("\(Int(value.rounded())) hertz")

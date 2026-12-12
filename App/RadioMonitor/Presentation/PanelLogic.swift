@@ -44,6 +44,22 @@ enum BandPass {
     }
 }
 
+/// One knob drag: remembers the value when the drag began, so each update is measured from
+/// there and not from where the knob has since moved.
+struct KnobDrag {
+    private(set) var start: Float?
+
+    /// The new value for a drag update, or nil when there is nothing to change. `current` is
+    /// the knob's value now; it is used only as the start on the first update.
+    mutating func update(current: Float, translation dx: CGFloat, hzPerPoint: Float) -> Float? {
+        let from = start ?? current
+        start = from
+        return BandPass.dragged(from: from, by: dx, hzPerPoint: hzPerPoint)
+    }
+
+    mutating func end() { start = nil }
+}
+
 /// The noise-reduction strength slider: 0 to 100, with a mark at the shipped 38.
 enum Strength {
     static let range: ClosedRange<Float> = 0...100

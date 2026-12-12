@@ -189,6 +189,21 @@ struct PanelLogicTests {
         #expect(BandPass.dragged(from: 2700, by: -10, hzPerPoint: 12) == 2600) // 2580 -> 2600
     }
 
+    @Test func knobDragIsMeasuredFromItsStart() {
+        var drag = KnobDrag()
+        // A click: nothing changes, but the start is taken.
+        #expect(drag.update(current: 300, translation: 0, hzPerPoint: 12) == nil)
+        // 30 pt then 60 pt from the same start: 300 + 360 -> 650, then 300 + 720 -> 1000.
+        #expect(drag.update(current: 300, translation: 30, hzPerPoint: 12) == 650)
+        // The knob has moved to 650; the next update must not build on that (650 + 720 = 1370).
+        #expect(drag.update(current: 650, translation: 60, hzPerPoint: 12) == 1000)
+        #expect(drag.start == 300)
+        // A new drag starts from wherever the knob is then.
+        drag.end()
+        #expect(drag.update(current: 1000, translation: -5, hzPerPoint: 12) == 950)
+        #expect(drag.start == 1000)
+    }
+
     @Test func modelListsOutputsWithoutTheRadio() {
         withDefaults { defaults, _ in
             let list = FakeDeviceList()
