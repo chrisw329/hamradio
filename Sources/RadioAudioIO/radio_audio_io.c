@@ -423,6 +423,8 @@ void raio_stop(raio *io)
         bool done;
         while (!(done = atomic_load_explicit(&io->worker_done, memory_order_acquire)) && now_ns() < deadline)
             nanosleep(&nap, NULL);
+        /* One last look: a worker that finished during the final nap is joined, not poisoned. */
+        if (!done) done = atomic_load_explicit(&io->worker_done, memory_order_acquire);
         if (done) {
             pthread_join(io->worker, NULL);
         } else {
@@ -488,6 +490,8 @@ int raio_start(raio *io, unsigned int input_device_id, unsigned int output_devic
     static const float silence[RAIO_PREFILL];
     rdsp_ring_write(io->playback, silence, RAIO_PREFILL);
 
+    /* No audio from before this start (replug, output switch) may play. */
+    rdsp_chain_reset_audio(io->chain);
     if (start_worker(io) != 0) { st = kAudioHardwareUnspecifiedError; goto fail; }
 
     if ((st = AudioOutputUnitStart(io->out_unit)) != noErr) goto fail;

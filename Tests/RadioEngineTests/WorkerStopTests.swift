@@ -13,9 +13,10 @@ private final class HangGate: Sendable {
 
 private let hangGate = HangGate()
 
-/// A noise-reduction engine whose `process` spins until `hangGate.released` is set.
-private func hangingEngine() -> rdsp_nr_engine {
-    rdsp_nr_engine(
+/// A malloc'd noise-reduction engine whose `process` spins until `hangGate.released` is set.
+private func hangingEngine() -> UnsafeMutablePointer<rdsp_nr_engine> {
+    let e = malloc(MemoryLayout<rdsp_nr_engine>.size)!.bindMemory(to: rdsp_nr_engine.self, capacity: 1)
+    e.initialize(to: rdsp_nr_engine(
         state: nil,
         latency_frames: nil,
         set_strength: nil,
@@ -26,7 +27,8 @@ private func hangingEngine() -> rdsp_nr_engine {
         },
         reset: nil,
         destroy: nil
-    )
+    ))
+    return e
 }
 
 /// Polls `condition` every millisecond for up to `timeout` seconds.
@@ -55,8 +57,7 @@ private let ringFrames: Int32 = 8192
         var p = rdsp_params_default()
         p.nr_on = 1
         rdsp_chain_set_params(chain, &p)
-        var e = hangingEngine()
-        rdsp_chain_set_nr_engine(chain, &e)   // before the worker starts
+        #expect(rdsp_chain_offer_nr_engine(chain, hangingEngine()) == nil)   // installed by the worker's first block
         let io = raio_create(capture, playback, chain)!
         defer { hangGate.released.store(true, ordering: .releasing) }
 

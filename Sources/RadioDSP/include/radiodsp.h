@@ -43,11 +43,20 @@ void rdsp_out_limiter_init   (rdsp_out_limiter *l, float ceiling_db, float relea
 void rdsp_out_limiter_process(rdsp_out_limiter *l, float *io, int frames);
 
 /* ---- The chain ----------------------------------------------------------
-   Processed path: input gain, crash limiter, band-pass, notch, noise
-   reduction, output gain, output limiter. Compare path: input gain, delay
-   (equal to rdsp_chain_latency_frames), output gain, output limiter. Both
-   paths run every block, so switching compare is instant and the noise
-   reduction stays settled. Non-finite input samples become 0. */
+   Dry path: input gain, crash limiter, band-pass, notch. Noise-reduction
+   path: the dry path through the engine. Compare path: input gain, delay
+   (equal to rdsp_chain_latency_frames). The selected path then goes through
+   output gain and the output limiter. The dry path, the engine (when noise
+   reduction is on) and the compare delay line run every block, so the
+   engine stays settled while compare is held. Non-finite input samples
+   become 0.
+
+   Switching is click-free: on a block where the heard path changes (noise
+   reduction on/off, compare on/off, an engine swap while noise reduction is
+   heard, or a new compare delay while compare is held) the output crossfades
+   linearly from the old path to the new one across that one block. Turning
+   noise reduction on resets the engine, so the fade-in starts with the
+   engine's start-up silence. */
 
 typedef struct {
     float input_gain_db;     /* -24..24,  default 0    */
@@ -64,10 +73,16 @@ typedef struct {
 } rdsp_params;
 rdsp_params rdsp_params_default(void);
 
-/* A noise-reduction engine. All callbacks run on the worker thread. Any
-   callback except process may be NULL; an engine without process is treated
-   as absent (but still destroyed). latency_frames is read once on install
-   and clamped to 0..RDSP_MAX_DELAY. */
+/* A noise-reduction engine: a heap object (malloc'd rdsp_nr_engine).
+   Offering one to a chain transfers ownership to the chain.
+   latency_frames, set_strength, reset and process run on the worker, inside
+   rdsp_chain_process; destroy runs on whichever thread frees the engine,
+   never the worker. Any callback except process may be NULL; an engine
+   without process is treated as absent (but still destroyed).
+   latency_frames is read once on install and clamped to 0..RDSP_MAX_DELAY.
+   On install the chain calls set_strength (current strength) and reset;
+   afterwards set_strength when the strength changes and reset when noise
+   reduction is switched back on. */
 typedef struct {
     void *state;
     int  (*latency_frames)(void *state);
@@ -79,17 +94,40 @@ typedef struct {
 
 #define RDSP_MAX_DELAY 48000
 
+/* Calls destroy(state) if set, then free(e). NULL is ignored. Never call it
+   on the worker. */
+void rdsp_nr_engine_free(rdsp_nr_engine *e);
+
 typedef struct rdsp_chain rdsp_chain;
 /* Allocates; returns NULL on failure. Starts with rdsp_params_default(). */
 rdsp_chain *rdsp_chain_create(void);
-/* Also destroys the installed engine. */
+/* The worker must have stopped. Frees the installed, pending and retired engines. */
 void rdsp_chain_destroy(rdsp_chain *c);
-/* Any thread, any rate, also from several threads at once; lock-free and
-   never blocks the worker. Takes effect at the start of the next block. */
+/* Any thread, any rate; lock-free for up to 7 concurrent writers and never
+   blocks the worker. Takes effect at the start of the next block. */
 void rdsp_chain_set_params(rdsp_chain *c, const rdsp_params *p);
-/* Worker thread, between blocks. Destroys the previous engine; NULL = none.
-   The chain owns the engine from here on and calls set_strength once now. */
-void rdsp_chain_set_nr_engine(rdsp_chain *c, const rdsp_nr_engine *e);
+
+/* Engine hand-off. Engines are created and freed off the worker; the worker
+   only swaps pointers.
+   rdsp_chain_offer_nr_engine: one control thread at a time, never the
+   worker; e must not be NULL. Puts e in the pending slot and returns the
+   engine it displaced there (offered earlier, never taken by the worker;
+   the caller frees it), or NULL. To remove noise reduction, offer an engine
+   whose process is NULL. Offering the installed engine again is a no-op.
+   At the start of a block, if an engine is pending and the retired slot is
+   empty, the worker installs it; the engine it replaces runs that block
+   (for the crossfade) and then moves to the retired slot.
+   rdsp_chain_take_retired_nr_engine: the same control thread. Returns an
+   engine the worker has swapped out, or NULL; the caller frees it with
+   rdsp_nr_engine_free. Until it is taken, further offers wait. */
+rdsp_nr_engine *rdsp_chain_offer_nr_engine(rdsp_chain *c, rdsp_nr_engine *e);
+rdsp_nr_engine *rdsp_chain_take_retired_nr_engine(rdsp_chain *c);
+
+/* Any thread. At the start of the next block the worker clears the compare
+   delay line, resets the installed engine and the filter states, so no
+   audio from before plays. */
+void rdsp_chain_reset_audio(rdsp_chain *c);
+
 /* Worker thread; exactly RDSP_BLOCK frames. in and out may be the same buffer. */
 void rdsp_chain_process(rdsp_chain *c, const float *in, float *out);
 /* Any thread. Engine latency when NR is on and an engine is installed,

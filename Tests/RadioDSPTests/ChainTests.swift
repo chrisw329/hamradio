@@ -5,7 +5,7 @@ import RadioDSP
 
 /// Runs `x` through `chain` in RDSP_BLOCK blocks. The input is zero-padded to a
 /// whole number of blocks and the output truncated back to `x.count`.
-private func run(_ chain: OpaquePointer, _ x: [Float]) -> [Float] {
+func run(_ chain: OpaquePointer, _ x: [Float]) -> [Float] {
     let block = Int(RDSP_BLOCK)
     let padded = (x.count + block - 1) / block * block
     var inp = x + [Float](repeating: 0, count: padded - x.count)
@@ -22,40 +22,12 @@ private func run(_ chain: OpaquePointer, _ x: [Float]) -> [Float] {
     return Array(out[0..<x.count])
 }
 
-private func makeChain(_ edit: (inout rdsp_params) -> Void = { _ in }) -> OpaquePointer {
+func makeChain(_ edit: (inout rdsp_params) -> Void = { _ in }) -> OpaquePointer {
     let c = rdsp_chain_create()!
     var p = rdsp_params_default()
     edit(&p)
     rdsp_chain_set_params(c, &p)
     return c
-}
-
-/// Per-test state for the fake noise-reduction engine (no globals: tests run in parallel).
-private struct FakeEngineState {
-    var latency: Int32 = 512
-    var lastStrength: Float = -1
-    var strengthCalls = 0
-    var processCalls = 0
-    var resetCalls = 0
-    var destroyCalls = 0
-}
-
-private func fakeEngine(_ s: UnsafeMutablePointer<FakeEngineState>) -> rdsp_nr_engine {
-    rdsp_nr_engine(
-        state: UnsafeMutableRawPointer(s),
-        latency_frames: { st in st!.assumingMemoryBound(to: FakeEngineState.self).pointee.latency },
-        set_strength: { st, v in
-            let f = st!.assumingMemoryBound(to: FakeEngineState.self)
-            f.pointee.lastStrength = v
-            f.pointee.strengthCalls += 1
-        },
-        process: { st, _, out in
-            st!.assumingMemoryBound(to: FakeEngineState.self).pointee.processCalls += 1
-            for i in 0..<Int(RDSP_BLOCK) { out![i] = 0 }
-        },
-        reset: { st in st!.assumingMemoryBound(to: FakeEngineState.self).pointee.resetCalls += 1 },
-        destroy: { st in st!.assumingMemoryBound(to: FakeEngineState.self).pointee.destroyCalls += 1 }
-    )
 }
 
 private struct ChainBox: @unchecked Sendable { let c: OpaquePointer }
@@ -138,19 +110,17 @@ private final class CrossThreadState: Sendable {
     }
 
     @Test func compareMatchesEngineDelay() {
-        let st = UnsafeMutablePointer<FakeEngineState>.allocate(capacity: 1)
-        st.initialize(to: FakeEngineState())
-        defer { st.deallocate() }
+        let st = newFakeState()
+        defer { freeFakeState(st) }
 
         let c = makeChain { $0.nr_on = 1; $0.compare = 1 }
-        var e = fakeEngine(st)
-        rdsp_chain_set_nr_engine(c, &e)
-        #expect(st.pointee.strengthCalls == 1)       // once on install
-        #expect(st.pointee.lastStrength == 38)
+        #expect(rdsp_chain_offer_nr_engine(c, newFakeEngine(st)) == nil)   // installed by the first block
 
         var x = [Float](repeating: 0, count: 1024)
         x[0] = 0.5
         let y = run(c, x)
+        #expect(st.pointee.strengthCalls == 1)       // once on install
+        #expect(st.pointee.lastStrength == 38)
         #expect(rdsp_chain_latency_frames(c) == 512)
         #expect(y[512] == 0.5)
         for i in 0..<y.count where i != 512 { #expect(y[i] == 0) }
@@ -163,10 +133,19 @@ private final class CrossThreadState: Sendable {
     @Test func nrOnWithoutEngineIsOff() {
         let off = makeChain()
         let on = makeChain { $0.nr_on = 1 }
-        defer { rdsp_chain_destroy(off); rdsp_chain_destroy(on) }
+        // An engine without process counts as no engine (how noise reduction is removed).
+        let absent = makeChain { $0.nr_on = 1 }
+        defer { rdsp_chain_destroy(off); rdsp_chain_destroy(on); rdsp_chain_destroy(absent) }
+        let e = malloc(MemoryLayout<rdsp_nr_engine>.size)!.bindMemory(to: rdsp_nr_engine.self, capacity: 1)
+        e.initialize(to: rdsp_nr_engine(state: nil, latency_frames: { _ in 512 }, set_strength: nil,
+                                        process: nil, reset: nil, destroy: nil))
+        #expect(rdsp_chain_offer_nr_engine(absent, e) == nil)
         let x = gaussianNoise(rmsDb: -20, seconds: 0.5, seed: 3)
-        #expect(run(on, x) == run(off, x))
+        let ref = run(off, x)
+        #expect(run(on, x) == ref)
+        #expect(run(absent, x) == ref)
         #expect(rdsp_chain_latency_frames(on) == 0)
+        #expect(rdsp_chain_latency_frames(absent) == 0)
     }
 
     @Test func paramsCrossThreads() {
