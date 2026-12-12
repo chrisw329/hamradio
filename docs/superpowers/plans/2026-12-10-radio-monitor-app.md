@@ -648,14 +648,17 @@ Approach, the parts the signatures do not determine:
 - A 24-hour soak test with at least one unplug and replug.
 - Clock drift (overnight CLI run 2026-12-11/12): 10 underruns in 15.4 hours, evenly spaced about 80 minutes apart, latency flat. Decide whether to add drift correction before the soak (`docs/engine-test-results.md`, "Overnight run").
 - Hand checks left from the Phase 4 run-through: open at login, dark mode (after the fix wave), the VoiceOver title, switching the Mac's sound output (including the Digirig becoming the Mac's output), and NR on/off and strength rows for the results table.
-- Deferred from the Phase 4 final review, for the owner: a notch frequency control (spec §10 says "on/off and frequency"; today it is fixed at 1000 Hz); whether ⌥-only and ⌃-only global shortcuts should be refused; a visible hint when the bypass shortcut fails to register at launch.
+- Deferred from the Phase 4 final review, for the owner: whether ⌥-only and ⌃-only global shortcuts should be refused; a visible hint when the bypass shortcut fails to register at launch.
 - With the owner's go-ahead only: remove `~/bin/radio-monitor`, `~/Library/LaunchAgents/com.chris.radio-monitor.plist` and `/tmp/radio-monitor.launchd.log`.
+
+## Next version (owner, 2026-12-12)
+
+- First feature: the notch card becomes **Off / Manual / Auto**. Manual shows a frequency slider (default 1000 Hz, about 200–3000 Hz), saved per profile. Auto uses WDSP's automatic notch (`anf`, already compiled into `CWDSP`) to find and follow steady tones; it starts off and is not offered in CW, because it would remove the CW signal. Closes the spec §10 gap ("Notch: on/off and frequency"). Judge Auto by ear on a net with a carrier before keeping it.
 
 ## Later (not planned)
 
 - Premium NNR: revisit if filters change or other models are added (owner, 2026-12-11: the difference from Standard is small to their ear, so it stays "Experimental" for now).
 - flrig: read the radio's mode over flrig's XML-RPC interface and switch profile automatically. The method names and port must be checked against a running flrig; it was not running when this was written.
 - NNR's CW models (they expect 200–3000 Hz input with the narrow filter applied afterwards).
-- Automatic notch, likely from WDSP's `anf` block.
 - More engines behind the same interface: AUSoundIsolation, RNNoise, DeepFilterNet3, libspecbleach.
 - Reusing `RadioDSP` on the NUC for the monitoring and transcription project.
