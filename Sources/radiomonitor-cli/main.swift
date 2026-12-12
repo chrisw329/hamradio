@@ -5,7 +5,10 @@ import RadioEngine
 let usage = """
 usage: radiomonitor-cli devices
        radiomonitor-cli run [--input <name>] [--output <name>|default] [--profile voice|cw|am|raw]
-  defaults: --input "USB PnP Sound Device"  --output default  --profile voice
+                            [--nr off|standard|premium] [--strength 0..100]
+  defaults: --input "USB PnP Sound Device"  --output default  --profile voice  --nr premium
+  --nr picks the noise-reduction model; off turns noise reduction off whatever the profile says
+  (only the voice profile turns it on). --strength overrides the profile's strength.
 """
 
 func fail(_ message: String) -> Never {
@@ -26,6 +29,14 @@ func describe(_ s: EngineState) -> String {
     }
 }
 
+func describe(_ s: NRStatus) -> String {
+    switch s {
+    case .loading(let model): return "loading(\(model.rawValue))"
+    case .ready(let model): return "ready(\(model.rawValue))"
+    case .failed(let reason): return "failed(reason: \(reason))"
+    }
+}
+
 func deviceList(_ devices: [AudioDevice], input: Bool) -> String {
     let names = devices.filter { input ? $0.inputChannels > 0 : $0.outputChannels > 0 }.map { "  \($0.name)" }
     return names.isEmpty ? "  (none)" : names.joined(separator: "\n")
@@ -35,6 +46,8 @@ struct RunOptions {
     var input = "USB PnP Sound Device"
     var output = "default"
     var profile = "voice"
+    var nrModel: NRModel? = .defaultModel   // nil: --nr off
+    var strength: Float?
 }
 
 func parseRun(_ args: [String]) -> RunOptions {
@@ -47,6 +60,16 @@ func parseRun(_ args: [String]) -> RunOptions {
         case "--input": o.input = value
         case "--output": o.output = value
         case "--profile": o.profile = value
+        case "--nr":
+            switch value.lowercased() {
+            case "off": o.nrModel = nil
+            case let name:
+                guard let model = NRModel(rawValue: name) else { fail("--nr expects off, standard or premium") }
+                o.nrModel = model
+            }
+        case "--strength":
+            guard let s = Float(value), (0...100).contains(s) else { fail("--strength expects a number from 0 to 100") }
+            o.strength = s
         default: fail("unknown option \(args[i])\n\(usage)")
         }
         i += 2
@@ -55,7 +78,7 @@ func parseRun(_ args: [String]) -> RunOptions {
 }
 
 @MainActor func runCommand(_ o: RunOptions) -> Never {
-    guard let profile = Profile.builtIn.first(where: { $0.name.lowercased() == o.profile.lowercased() }) else {
+    guard var profile = Profile.builtIn.first(where: { $0.name.lowercased() == o.profile.lowercased() }) else {
         fail("unknown profile \(o.profile); choose voice, cw, am or raw")
     }
     let catalog = CoreAudioDeviceCatalog()
@@ -80,13 +103,20 @@ func parseRun(_ args: [String]) -> RunOptions {
         fail("no output device named \"\(o.output)\". Output devices:\n\(deviceList(devices, input: false))")
     }
 
-    if profile.nrOn { print("note: noise reduction is not available yet; the \(profile.name) profile runs without it") }
+    if o.nrModel == nil { profile.nrOn = false }
+    if let s = o.strength { profile.nrStrength = s }
 
     let engine = Engine(catalog: catalog, permission: AlwaysGranted())
     engine.input = inputRef
     engine.output = outputChoice
+    if let model = o.nrModel { engine.nrModel = model }
     engine.setParams(profile.params(inputGainDb: 0, outputGainDb: 0, compare: false))
     engine.onStateChange = { print("state=\(describe($0))"); fflush(stdout) }
+    if profile.nrOn {
+        engine.onNRStatusChange = { print("nr=\(describe($0))"); fflush(stdout) }
+    } else {
+        print("nr=off")
+    }
 
     signal(SIGINT, SIG_IGN)
     let sigint = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)

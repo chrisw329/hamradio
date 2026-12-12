@@ -9,6 +9,7 @@ public enum EngineEvent: Equatable, Sendable {
     case start, stop
     case permissionGranted, permissionDenied
     case ioStarted, ioFailed(reason: String)
+    case ioHung(reason: String)    // the worker hung and the io is poisoned: nothing can start again
     case inputStalled, inputLost, inputAvailable
     case outputLost, outputAvailable
     case selectionChanged          // the device that should be in use differs from the one in use
@@ -60,6 +61,11 @@ public func engineReduce(_ state: EngineState, _ event: EngineEvent) -> (EngineS
         return (.reconnecting(attempt: n + 1), [.scheduleRetry(afterSeconds: retryDelay(attempt: n + 1))])
     case (.reconnecting, .inputLost): return (.waitingForInput, [.stopInputOnly, .cancelRetry])
     case (.reconnecting, .outputLost): return (.outputUnavailable, [.stopIO, .cancelRetry])
+
+    case (.starting, .ioHung(let r)), (.running, .ioHung(let r)): return (.failed(reason: r), [.stopIO])
+    case (.reconnecting, .ioHung(let r)): return (.failed(reason: r), [.stopIO, .cancelRetry])
+    // Reported by a stop that found the hang, so the I/O is already stopped.
+    case (.outputUnavailable, .ioHung(let r)), (.failed, .ioHung(let r)): return (.failed(reason: r), [])
 
     case (.waitingForInput, .inputAvailable), (.failed, .inputAvailable): return (.starting, [.startIO])
     case (.outputUnavailable, .outputAvailable): return (.starting, [.startIO])

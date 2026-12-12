@@ -42,6 +42,13 @@ let rows: [Row] = [
     Row(state: .failed(reason: "x"), event: .inputAvailable, next: .starting, effects: [.startIO]),
     Row(state: .waitingForInput, event: .inputAvailable, next: .starting, effects: [.startIO]),
     Row(state: .outputUnavailable, event: .outputAvailable, next: .starting, effects: [.startIO]),
+    // A hung worker (the io is poisoned) fails for good, whatever the state.
+    Row(state: .starting, event: .ioHung(reason: "h"), next: .failed(reason: "h"), effects: [.stopIO]),
+    Row(state: .running, event: .ioHung(reason: "h"), next: .failed(reason: "h"), effects: [.stopIO]),
+    Row(state: .reconnecting(attempt: 2), event: .ioHung(reason: "h"), next: .failed(reason: "h"), effects: [.stopIO, .cancelRetry]),
+    Row(state: .outputUnavailable, event: .ioHung(reason: "h"), next: .failed(reason: "h"), effects: []),
+    Row(state: .failed(reason: "x"), event: .ioHung(reason: "h"), next: .failed(reason: "h"), effects: []),
+    Row(state: .off, event: .ioHung(reason: "h"), next: .off, effects: []),
 ]
 
 @Test(arguments: rows)

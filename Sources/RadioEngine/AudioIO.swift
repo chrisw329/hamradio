@@ -19,6 +19,13 @@ protocol AudioIO: AnyObject {
     /// Peaks since the previous call.
     func levels() -> (input: Float, output: Float)
     func stats() -> EngineStats
+    /// True once a stop gave up on a hung worker; nothing can start again.
+    var isPoisoned: Bool { get }
+    /// Hands `e` to the chain, which owns it from now on (only ever offer freshly created
+    /// engines). Returns an engine the offer displaced, never installed, for the caller to free.
+    func offerNREngine(_ e: EngineBox) -> EngineBox?
+    /// An engine the worker has swapped out, for the caller to free; nil if none.
+    func takeRetiredNREngine() -> EngineBox?
 }
 
 public protocol PermissionProviding: Sendable { func request() async -> Bool }
@@ -88,6 +95,16 @@ final class CoreAudioIO: AudioIO {
 
     func levels() -> (input: Float, output: Float) {
         (raio_input_peak(io), raio_output_peak(io))
+    }
+
+    var isPoisoned: Bool { raio_is_poisoned(io) != 0 }
+
+    func offerNREngine(_ e: EngineBox) -> EngineBox? {
+        rdsp_chain_offer_nr_engine(chain, e.pointer).map(EngineBox.init)
+    }
+
+    func takeRetiredNREngine() -> EngineBox? {
+        rdsp_chain_take_retired_nr_engine(chain).map(EngineBox.init)
     }
 
     func stats() -> EngineStats {

@@ -3,9 +3,9 @@ import Testing
 import RadioDSP
 @testable import RadioEngine
 
-// MARK: - Fakes
+// MARK: - Fakes (shared with NoiseReductionTests)
 
-private final class FakeIO: AudioIO {
+final class FakeIO: AudioIO {
     var starts: [(input: UInt32, output: UInt32)] = []
     var stopCount = 0
     var stopInputCount = 0
@@ -17,18 +17,36 @@ private final class FakeIO: AudioIO {
     var outputFrozen = false
     var workerFrozen = false
     var params: [rdsp_params] = []
+    /// Noise-reduction engines offered, in order. Like a chain whose worker never runs, the
+    /// pending one is displaced (and handed back) by the next offer.
+    var offers: [EngineBox] = []
+    private var pending: EngineBox?
+    /// Engines to hand back from `takeRetiredNREngine`, oldest first.
+    var retired: [EngineBox] = []
+    /// When set, the next `stop()` finds a hung worker and poisons the io.
+    var poisonOnStop = false
+    var isPoisoned = false
 
     func start(inputID: UInt32, outputID: UInt32) -> Int32 {
         starts.append((inputID, outputID))
         return startResult
     }
-    func stop() { stopCount += 1 }
+    func stop() {
+        stopCount += 1
+        if poisonOnStop { isPoisoned = true }
+    }
     func stopInput() { stopInputCount += 1 }
     func setParams(_ p: rdsp_params) { params.append(p) }
     func levels() -> (input: Float, output: Float) { (0.5, 0.25) }
     func stats() -> EngineStats {
         EngineStats(captureFill: 256, playbackFill: 512, overruns: 1, underruns: 2, latencyMs: 16)
     }
+    func offerNREngine(_ e: EngineBox) -> EngineBox? {
+        offers.append(e)
+        defer { pending = e }
+        return pending
+    }
+    func takeRetiredNREngine() -> EngineBox? { retired.isEmpty ? nil : retired.removeFirst() }
 
     /// Simulates a quarter second of live audio: input callbacks, output callbacks and
     /// processed blocks all advance, except those frozen by a simulated fault.
@@ -39,7 +57,7 @@ private final class FakeIO: AudioIO {
     }
 }
 
-private final class FakeCatalog: DeviceCatalog {
+final class FakeCatalog: DeviceCatalog {
     var list: [AudioDevice]
     var defaultUID: String?
     var onChange: (@Sendable () -> Void)?
@@ -53,38 +71,38 @@ private final class FakeCatalog: DeviceCatalog {
     func fire() { onChange?() }
 }
 
-private struct FakePermission: PermissionProviding {
+struct FakePermission: PermissionProviding {
     let granted: Bool
     func request() async -> Bool { granted }
 }
 
 // MARK: - Fixtures
 
-private let digirig = AudioDevice(id: 10, uid: "digirig-uid", name: "USB PnP Sound Device",
+let digirig = AudioDevice(id: 10, uid: "digirig-uid", name: "USB PnP Sound Device",
                                   manufacturer: "C-Media Electronics Inc.",
                                   inputChannels: 1, outputChannels: 2, sampleRate: 48000)
-private let digirigRef = DeviceRef(uid: "digirig-uid", name: "USB PnP Sound Device",
+let digirigRef = DeviceRef(uid: "digirig-uid", name: "USB PnP Sound Device",
                                    manufacturer: "C-Media Electronics Inc.")
-private let speakers = AudioDevice(id: 20, uid: "speakers-uid", name: "Mac mini Speakers",
+let speakers = AudioDevice(id: 20, uid: "speakers-uid", name: "Mac mini Speakers",
                                    manufacturer: "Apple Inc.", inputChannels: 0, outputChannels: 2,
                                    sampleRate: 48000)
-private let headphones = AudioDevice(id: 30, uid: "headphones-uid", name: "External Headphones",
+let headphones = AudioDevice(id: 30, uid: "headphones-uid", name: "External Headphones",
                                      manufacturer: "Apple Inc.", inputChannels: 0, outputChannels: 2,
                                      sampleRate: 48000)
-private let headphonesRef = DeviceRef(uid: "headphones-uid", name: "External Headphones",
+let headphonesRef = DeviceRef(uid: "headphones-uid", name: "External Headphones",
                                       manufacturer: "Apple Inc.")
 
 @MainActor
-private struct Rig {
+struct Rig {
     let io = FakeIO()
     let catalog: FakeCatalog
     let engine: Engine
 
     init(devices: [AudioDevice] = [digirig, speakers, headphones],
-         defaultUID: String? = "speakers-uid", granted: Bool = true) {
+         defaultUID: String? = "speakers-uid", granted: Bool = true, nrFactory: NREngineFactory? = nil) {
         catalog = FakeCatalog(devices, defaultUID: defaultUID)
         engine = Engine(catalog: catalog, permission: FakePermission(granted: granted), io: io,
-                        timersEnabled: false)
+                        timersEnabled: false, nrFactory: nrFactory)
         engine.input = digirigRef
     }
 
@@ -247,6 +265,19 @@ private struct Rig {
         #expect(r.engine.state == .failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor."))
     }
 
+    /// A retry that finds the worker hung fails for good instead of scheduling another retry.
+    @Test func hungDuringReconnectFails() async {
+        let r = Rig()
+        await r.startRunning()
+        r.engine.watchdogTick()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .reconnecting(attempt: 1))
+        r.io.startResult = -2
+        r.engine.fireRetry()
+        #expect(r.engine.state == .failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor."))
+        #expect(r.engine.pendingRetry == nil)
+    }
+
     @Test func setOutputWhileRunningRestarts() async {
         let r = Rig()
         await r.startRunning()
@@ -365,6 +396,20 @@ private struct Rig {
         r.engine.watchdogTick()
         #expect(r.engine.state == .failed(reason: "Audio processing stopped"))
         #expect(r.io.stopCount == 1)
+    }
+
+    /// A stalled worker that the stop cannot join (the io is poisoned) reports the hung reason.
+    @Test func stallThatPoisonsShowsHungReason() async {
+        let r = Rig()
+        await r.startRunning()
+        r.io.workerFrozen = true
+        r.io.poisonOnStop = true
+        r.io.deliver()
+        r.engine.watchdogTick()
+        r.io.deliver()
+        r.engine.watchdogTick()
+        #expect(r.engine.state == .failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor."))
+        #expect(r.io.stopCount >= 1)
     }
 
     @Test func healthyAudioKeepsRunning() async {

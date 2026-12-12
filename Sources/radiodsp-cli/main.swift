@@ -2,13 +2,21 @@ import AVFoundation
 import Foundation
 import RadioDSP
 import RadioEngine
+import RadioNNR
 
 func fail(_ msg: String, code: Int32) -> Never {
     FileHandle.standardError.write(Data((msg + "\n").utf8))
     exit(code)
 }
 
-let usage = "usage: radiodsp-cli <in.wav> <out.wav> [--profile voice|cw|am|raw] [--bandpass <low>,<high>] [--notch <hz>] [--no-crash-limiter] [--gain <dB>] [--compare]"
+let usage = """
+usage: radiodsp-cli <in.wav> <out.wav> [--profile voice|cw|am|raw] [--bandpass <low>,<high>] [--notch <hz>]
+                    [--no-crash-limiter] [--gain <dB>] [--compare] [--nr off|standard|premium] [--strength 0..100]
+  defaults: --profile voice  --nr premium
+  --bandpass and --notch override the profile's settings and turn that filter on.
+  --nr picks the noise-reduction model; off turns noise reduction off whatever the profile says
+  (only the voice profile turns it on). --strength overrides the profile's strength.
+"""
 
 var positional: [String] = []
 var profileName = "voice"
@@ -17,6 +25,8 @@ var notch: Float?
 var noCrash = false
 var gain: Float = 0
 var compare = false
+var nrModel: NRModel? = .defaultModel   // nil: --nr off
+var strength: Float?
 
 let argv = Array(CommandLine.arguments.dropFirst())
 var argIndex = 0
@@ -42,6 +52,17 @@ while argIndex < argv.count {
         guard let g = Float(value(a)) else { fail("--gain expects a number", code: 64) }
         gain = g
     case "--compare": compare = true
+    case "--nr":
+        let v = value(a).lowercased()
+        if v == "off" {
+            nrModel = nil
+        } else {
+            guard let m = NRModel(rawValue: v) else { fail("--nr expects off, standard or premium", code: 64) }
+            nrModel = m
+        }
+    case "--strength":
+        guard let s = Float(value(a)), (0...100).contains(s) else { fail("--strength expects a number from 0 to 100", code: 64) }
+        strength = s
     default:
         if a.hasPrefix("--") { fail("unknown option \(a)\n\(usage)", code: 64) }
         positional.append(a)
@@ -54,6 +75,8 @@ guard var profile = Profile.builtIn.first(where: { $0.name.lowercased() == profi
 if let (lo, hi) = bandpass { profile.bandpassOn = true; profile.bandpassLowHz = lo; profile.bandpassHighHz = hi }
 if let hz = notch { profile.notchOn = true; profile.notchHz = hz }
 if noCrash { profile.crashLimiterOn = false }
+if nrModel == nil { profile.nrOn = false }
+if let s = strength { profile.nrStrength = s }
 
 do {
     let inFile = try AVAudioFile(forReading: URL(fileURLWithPath: positional[0]))
@@ -78,6 +101,12 @@ do {
     defer { rdsp_chain_destroy(chain) }
     var params = profile.params(inputGainDb: gain, outputGainDb: 0, compare: compare)
     rdsp_chain_set_params(chain, &params)
+    // The chain owns an offered engine (rdsp_chain_destroy frees the installed one); offered
+    // before the first block, it is installed at its start.
+    if profile.nrOn, let model = nrModel {
+        guard let engine = rdsp_nnr_create(model.slot) else { fail("noise reduction could not start", code: 1) }
+        rdsp_nr_engine_free(rdsp_chain_offer_nr_engine(chain, engine))   // NULL on a fresh chain
+    }
 
     let t0 = DispatchTime.now().uptimeNanoseconds
     input.withUnsafeBufferPointer { src in
@@ -90,6 +119,7 @@ do {
         }
     }
     let seconds = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e9
+    while let retired = rdsp_chain_take_retired_nr_engine(chain) { rdsp_nr_engine_free(retired) }
 
     let outFile = try AVAudioFile(forWriting: URL(fileURLWithPath: positional[1]),
                                   settings: inFile.fileFormat.settings,

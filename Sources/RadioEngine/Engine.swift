@@ -11,15 +11,32 @@ import RadioDSP
 /// feeds another event never re-enters the reducer. Timers: a repeating 250 ms watchdog task
 /// while the engine is on, and one task per scheduled retry; both are skipped when the engine
 /// is made with `timersEnabled: false` (tests then call `watchdogTick()` and `fireRetry()`).
+///
+/// Noise reduction: the first `start()` creates an engine for `nrModel` off the main actor and
+/// offers it to the chain; so does every later change of `nrModel`. Engines are freed off the
+/// main actor too. `stop()` leaves the installed engine in place, warm for the next start.
 @MainActor public final class Engine {
     public private(set) var state: EngineState = .off
     public var onStateChange: ((EngineState) -> Void)?
     public var input: DeviceRef? { didSet { if input != oldValue { devicesChanged() } } }
     public var output: OutputChoice = .systemDefault { didSet { if output != oldValue { devicesChanged() } } }
 
+    /// The noise-reduction model. Before the first `start()` it only records the choice.
+    public var nrModel: NRModel = .defaultModel {
+        didSet {
+            guard nrModel != oldValue else { return }
+            if nrLoadedOnce { loadNR() } else { setNRStatus(.loading(nrModel)) }
+        }
+    }
+    /// Reads `.loading(nrModel)` until the first `start()` has created an engine.
+    public private(set) var nrStatus: NRStatus = .loading(.defaultModel)
+    /// Called on every status update, including the `.loading` that each load begins with.
+    public var onNRStatusChange: ((NRStatus) -> Void)?
+
     static let rateFailureReason = "The radio interface must run at 48 kHz"
     static let workerStallReason = "Audio processing stopped"
     static let hungReason = "Audio processing stopped responding. Quit and reopen Radio Monitor."
+    static let nrFailureReason = "Noise reduction could not start"
     private static let log = Logger(subsystem: "com.chris.RadioMonitor", category: "engine")
     private static let startTicks = 4     // 1 s for input and output callbacks to arrive after a start
     private static let stallTicks = 2     // 500 ms without progress while running
@@ -30,6 +47,7 @@ import RadioDSP
     private let permission: PermissionProviding
     private let io: AudioIO
     private let timersEnabled: Bool
+    private let nrFactory: NREngineFactory?
 
     private var queue: [EngineEvent] = []
     private var feeding = false
@@ -67,15 +85,25 @@ import RadioDSP
     private var tickCount = 0
     private var unavailableTicks = 0      // ticks since entering outputUnavailable or the last retry
 
+    private var nrLoadedOnce = false      // the first start() has asked for an engine
+    private var nrGeneration = 0          // bumped by each load; an older creation is dropped
+    /// Creations still running, by generation.
+    private var nrLoads: [Int: Task<Void, Never>] = [:]
+    /// The newest off-main free. Frees run one after another, so awaiting it awaits them all.
+    private var nrFreeTask: Task<Void, Never>?
+
     public convenience init(catalog: DeviceCatalog, permission: PermissionProviding) {
-        self.init(catalog: catalog, permission: permission, io: CoreAudioIO())
+        self.init(catalog: catalog, permission: permission, io: CoreAudioIO(), nrFactory: NNRFactory())
     }
 
-    init(catalog: DeviceCatalog, permission: PermissionProviding, io: AudioIO, timersEnabled: Bool = true) {
+    /// `nrFactory` nil: no noise-reduction engine is ever created.
+    init(catalog: DeviceCatalog, permission: PermissionProviding, io: AudioIO, timersEnabled: Bool = true,
+         nrFactory: NREngineFactory? = nil) {
         self.catalog = catalog
         self.permission = permission
         self.io = io
         self.timersEnabled = timersEnabled
+        self.nrFactory = nrFactory
         catalog.onChange = { [weak self] in
             let engine = self
             if Thread.isMainThread {
@@ -98,6 +126,10 @@ import RadioDSP
                 }
             }
         }
+        if !nrLoadedOnce {
+            nrLoadedOnce = true
+            loadNR()
+        }
         feed(.start)
     }
 
@@ -116,6 +148,7 @@ import RadioDSP
     // MARK: - Watchdog
 
     func watchdogTick() {
+        while let retired = io.takeRetiredNREngine() { freeOffMain(retired) }
         tickCount += 1
         if tickCount % Self.statsEveryTicks == 0 && state != .off { logStats() }
         if state == .outputUnavailable {
@@ -177,6 +210,70 @@ import RadioDSP
         pendingRetry = nil
         retryTask = nil
         feed(.retryTimerFired)
+    }
+
+    // MARK: - Noise reduction
+
+    /// The creation for the current `nrModel`, while it runs; tests await it.
+    var nrLoadTask: Task<Void, Never>? { nrLoads[nrGeneration] }
+
+    /// Waits until no creation or free is outstanding. For tests.
+    func nrSettled() async {
+        while true {
+            if let load = nrLoads.values.first {
+                await load.value
+                continue
+            }
+            let free = nrFreeTask
+            await free?.value
+            if nrFreeTask == free && nrLoads.isEmpty { return }
+        }
+    }
+
+    private func setNRStatus(_ status: NRStatus) {
+        nrStatus = status
+        Self.log.info("nr \(String(describing: status), privacy: .public)")
+        onNRStatusChange?(status)
+    }
+
+    /// Creates an engine for `nrModel` off the main actor and offers it when it arrives,
+    /// unless a newer load has superseded it.
+    private func loadNR() {
+        guard let factory = nrFactory else { return }
+        nrGeneration += 1
+        let token = nrGeneration
+        let model = nrModel
+        setNRStatus(.loading(model))
+        nrLoads[token] = Task.detached { [weak self] in
+            let box = factory.make(model)
+            guard let self else {
+                box?.free()
+                return
+            }
+            await self.nrCreated(box, model: model, token: token)
+        }
+    }
+
+    private func nrCreated(_ box: EngineBox?, model: NRModel, token: Int) {
+        nrLoads[token] = nil
+        guard token == nrGeneration else {
+            if let box { freeOffMain(box) }
+            return
+        }
+        guard let box else {
+            setNRStatus(.failed(reason: Self.nrFailureReason))
+            return
+        }
+        if let displaced = io.offerNREngine(box) { freeOffMain(displaced) }
+        setNRStatus(.ready(model))
+    }
+
+    private func freeOffMain(_ box: EngineBox) {
+        let previous = nrFreeTask
+        nrFreeTask = Task.detached {
+            await previous?.value
+            box.free()
+        }
     }
 
     // MARK: - Devices
@@ -267,6 +364,8 @@ import RadioDSP
             watch = .idle
             inUse = nil
             unavailableTicks = 0      // every way into outputUnavailable stops the I/O
+            // A stop that gave up on a hung worker: say so, whatever the stop was for.
+            if io.isPoisoned { feed(.ioHung(reason: Self.hungReason)) }
         case .stopInputOnly:
             io.stopInput()
             watch = .idle
@@ -299,12 +398,11 @@ import RadioDSP
         } else {
             inUse = nil
             watch = .idle
-            let reason = switch status {
-            case RAIO_ERR_RATE: Self.rateFailureReason
-            case RAIO_ERR_HUNG: Self.hungReason
-            default: "Audio device error (OSStatus \(status))"
+            switch status {
+            case RAIO_ERR_HUNG: feed(.ioHung(reason: Self.hungReason))
+            case RAIO_ERR_RATE: feed(.ioFailed(reason: Self.rateFailureReason))
+            default: feed(.ioFailed(reason: "Audio device error (OSStatus \(status))"))
             }
-            feed(.ioFailed(reason: reason))
         }
     }
 
