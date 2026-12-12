@@ -80,3 +80,29 @@ Add a fill-driven resampler task before Phase 4 if check 7 shows any of: more th
 Decision: no drift correction needed.
 
 Evidence: check 7 — no new dropouts in 42 minutes, fills flat, latencyMs 27–32 with no upward trend.
+
+## Phase 3 checks (noise reduction on)
+
+Plan: `docs/superpowers/plans/2026-12-11-live-noise-reduction.md`, Task 18. Command: `.build/release/radiomonitor-cli run --profile voice --nr premium|standard`, output following the Mac's default, radio in L-D on 40 m and 80 m nets. Each run was 10 minutes with no builds or tests running.
+
+### Before the real-time worker (build 74ed751)
+
+| Run | Model | Underruns | Overruns | latencyMs | CPU (one core) |
+|---|---|---|---|---|---|
+| 1 | Premium | 24 (one burst of 22 at ~460 s) | 2 | 73–84 | ~44% |
+| 2 | Standard | 23 (four events) | 11 | 73–89 | ~23% |
+
+Both models failed check 13, so the problem was not compute margin. A profile showed the worker spending about 42% of its time in NNR Premium, against rtf 0.22 offline: macOS was running the worker, a plain `QOS_CLASS_USER_INTERACTIVE` pthread, slowly between bursts. The owner did not hear the gaps ("its stayed smooth as far as i can tell"). Task 19 made the worker real-time (time-constraint policy, joined to the output device's audio workgroup) and added block timing to the stats line.
+
+### After the real-time worker (build d4d7e14)
+
+| Check | Premium | Standard | Result |
+|---|---|---|---|
+| 12. latencyMs < 150 | 84 | 84 | PASS |
+| 13. ≤ 1 underrun and ≤ 1 overrun in 10 min | 0 and 0 | 0 and 0 | PASS |
+| 14. CPU < 40% of one core | ~35% | ~22.5% | PASS |
+| 15. Standard run | | as shown | PASS |
+| Block time, mean | 1.7–1.9 ms | ~1.2 ms | |
+| Block time, max | 8.5 ms | 3.9 ms | (block period 5.33 ms; playback cushion 10.7 ms) |
+
+Owner verdict on live audio (Standard vs Premium, no gaps): see below.

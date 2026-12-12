@@ -152,7 +152,7 @@ A profile is a named set of filter settings. Starting values below are my propos
 
 | Profile | Band-pass | Noise reduction | Notch | Crash limiter |
 |---|---|---|---|---|
-| Voice | 300 to 2700 Hz | NNR Standard, strength 38 | off | on |
+| Voice | 300 to 2700 Hz | NNR, strength 38 (model is a global setting, default Premium: owner, 2026-12-11) | off | on |
 | CW | 400 Hz wide, centred on 700 Hz (centre adjustable) | off | off | on |
 | AM | 150 to 3500 Hz | off | off | on |
 | Raw | off | off | off | off |

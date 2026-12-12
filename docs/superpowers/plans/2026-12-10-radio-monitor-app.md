@@ -606,6 +606,8 @@ Approach, the parts the signatures do not determine:
 
 ## Phase 3: Noise reduction in the chain (outline; plan in detail after the spike)
 
+> Planned in detail and built: `docs/superpowers/plans/2026-12-11-live-noise-reduction.md` (Tasks 14–19). The watchdog actually built (Task 12 final fix wave) watches the input callbacks, the output callbacks and the worker's processed blocks; a stall in any of them while running leads to reconnecting or a failure with a reason.
+
 - FIRST (required by final review, ruling R18): `raio_stop` must not block forever on a hung worker. Worker sets an atomic `worker_done` before returning; `raio_stop` waits up to ~250 ms, then joins, or on timeout detaches and marks the io poisoned (`raio_start` returns an error, `raio_destroy` leaks rather than frees). Test with a fake engine whose `process` never returns.
 - NR engine hand-off (final review I2): an atomic pending-engine slot the worker swaps in at block start, and an atomic retired-engine slot the control thread drains and destroys under the same FFTW lock used for creation (FFTW plan destruction is not thread-safe either). Installing the same engine twice is a use-after-free: forbid it. Crossfade on NR on/off and on compare, since NR adds a 2456-frame path delay.
 - Carry the Task 7 deferred tests: set_strength on change, destroy on swap, reset on re-enable, multi-writer, delay across the ring wrap.
