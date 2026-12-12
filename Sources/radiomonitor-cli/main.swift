@@ -133,7 +133,8 @@ func parseRun(_ args: [String]) -> RunOptions {
         let l = engine.levels()
         print("stats captureFill=\(s.captureFill) playbackFill=\(s.playbackFill) overruns=\(s.overruns) "
               + "underruns=\(s.underruns) latencyMs=\(s.latencyMs) "
-              + "in=\(String(format: "%.3f", l.input)) out=\(String(format: "%.3f", l.output))")
+              + "in=\(String(format: "%.3f", l.input)) out=\(String(format: "%.3f", l.output)) "
+              + "blockMaxUs=\(s.blockMaxUs) blockMeanUs=\(s.blockMeanUs)")
         fflush(stdout)
     }
     timer.resume()

@@ -34,13 +34,19 @@ public struct EngineStats: Equatable, Sendable {
     public var captureFill: Int, playbackFill: Int
     public var overruns: UInt64, underruns: UInt64
     public var latencyMs: Int
+    /// The worker's time in the filter chain per block since the previous `stats()`, in
+    /// microseconds: the longest block and the mean (0 when no block ran).
+    public var blockMaxUs: Int, blockMeanUs: Int
 
-    public init(captureFill: Int, playbackFill: Int, overruns: UInt64, underruns: UInt64, latencyMs: Int) {
+    public init(captureFill: Int, playbackFill: Int, overruns: UInt64, underruns: UInt64, latencyMs: Int,
+                blockMaxUs: Int = 0, blockMeanUs: Int = 0) {
         self.captureFill = captureFill
         self.playbackFill = playbackFill
         self.overruns = overruns
         self.underruns = underruns
         self.latencyMs = latencyMs
+        self.blockMaxUs = blockMaxUs
+        self.blockMeanUs = blockMeanUs
     }
 }
 
@@ -112,9 +118,12 @@ final class CoreAudioIO: AudioIO {
         let playbackFill = Int(rdsp_ring_fill(playback))
         let frames = captureFill + playbackFill + Int(rdsp_chain_latency_frames(chain))
             + Int(raio_device_latency_frames(io))
+        var blockMaxUs: Int32 = 0, blockMeanUs: Int32 = 0
+        raio_block_time_us(io, &blockMaxUs, &blockMeanUs)
         return EngineStats(captureFill: captureFill, playbackFill: playbackFill,
                            overruns: UInt64(raio_capture_overruns(io)),
                            underruns: UInt64(raio_playback_underruns(io)),
-                           latencyMs: Int((Double(frames) * 1000 / Double(RDSP_RATE)).rounded()))
+                           latencyMs: Int((Double(frames) * 1000 / Double(RDSP_RATE)).rounded()),
+                           blockMaxUs: Int(blockMaxUs), blockMeanUs: Int(blockMeanUs))
     }
 }

@@ -10,8 +10,13 @@
 
 #include <AudioToolbox/AudioToolbox.h>
 #include <CoreAudio/CoreAudio.h>
+#include <limits.h>
+#include <mach/mach.h>
+#include <mach/mach_time.h>
+#include <mach/thread_policy.h>
 #include <math.h>
 #include <os/log.h>
+#include <os/workgroup.h>
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -25,6 +30,14 @@
 #define RAIO_PREFILL      512    /* frames of silence queued before output starts; playback target */
 #define RAIO_IO_BUFFER    256    /* requested device I/O buffer, frames */
 #define RAIO_STOP_WAIT_NS 250000000LL   /* raio_stop waits this long for the worker before giving up */
+#define RAIO_SETUP_WAIT_NS 50000000LL   /* start_worker waits this long for the worker's real-time setup report */
+
+/* The worker's Mach time-constraint policy, sized to one RDSP_BLOCK (256
+   frames) at RDSP_RATE (48 kHz): it needs about 2.5 ms of CPU in every
+   5.333 ms, all of it within the period, and may be preempted. */
+#define RAIO_RT_PERIOD_NS      5333333ULL
+#define RAIO_RT_COMPUTATION_NS 2500000ULL
+#define RAIO_RT_CONSTRAINT_NS  RAIO_RT_PERIOD_NS
 
 /* Ownership: the rings and the chain belong to the caller. Control functions
    run on one control thread; the input callback (CoreAudio input thread), the
@@ -49,6 +62,15 @@ struct raio {
     int       worker_started;         /* control thread only */
     int       latency_frames;         /* control thread only */
     int       poisoned;               /* control thread only; set once, never cleared */
+    /* The output device's I/O thread workgroup for the worker to join, or
+       NULL. Control thread: set before pthread_create, released after the
+       worker is joined (never on a poisoned io: the hung worker is still in
+       it). The worker only reads it. */
+    os_workgroup_t workgroup;
+    OSStatus  workgroup_status;       /* control thread only: why workgroup is NULL in raio_start, else 0 */
+    int       rt_logged;              /* control thread only: a real-time setup failure has been logged */
+    mach_timebase_info_data_t timebase;   /* set in raio_create, then read-only */
+    thread_time_constraint_policy_data_t rt_policy;   /* in Mach absolute-time units; read-only after create */
     atomic_bool worker_run;
     /* Set by the worker as its very last action (release); cleared by the
        control thread before each pthread_create. raio_stop polls it so that
@@ -61,6 +83,14 @@ struct raio {
        run, and no underruns are counted. Relaxed: it orders nothing; the
        samples themselves are published by the rings' own release/acquire. */
     atomic_bool audio_flowing;
+    /* The worker's real-time setup, reported for the control thread to log
+       (the worker never logs): the thread_policy_set result, the
+       os_workgroup_join result (0 also when there was no workgroup), then
+       rt_reported (release) once both are stored. Cleared before each
+       pthread_create. */
+    atomic_int  rt_policy_kr;
+    atomic_int  rt_join_rc;
+    atomic_bool rt_reported;
 
     /* Statistics: monotonic, relaxed (read only for display / the watchdog). */
     _Atomic unsigned long long in_callbacks;
@@ -69,6 +99,9 @@ struct raio {
     _Atomic unsigned long long overruns;   /* input callback and worker */
     _Atomic unsigned long long underruns;
     atomic_uint in_peak, out_peak;         /* float bits; non-negative floats order like their bits */
+    /* Time in rdsp_chain_process, in mach_absolute_time ticks, since the
+       last raio_block_time_us: the longest block, the sum and the count. */
+    _Atomic unsigned long long blk_max, blk_sum, blk_count;
 
     /* Preallocated callback buffers. in_buf: input callback only; out_buf: output callback only. */
     AudioBufferList in_abl;
@@ -173,12 +206,34 @@ int raio_playback_discard(int fill, int was_discarding)
     return was_discarding ? fill > RAIO_PREFILL : fill > RAIO_PLAYBACK_MAX;
 }
 
+static void max_raise(_Atomic unsigned long long *slot, unsigned long long v)
+{
+    unsigned long long cur = atomic_load_explicit(slot, memory_order_relaxed);
+    while (v > cur &&
+           !atomic_compare_exchange_weak_explicit(slot, &cur, v, memory_order_relaxed, memory_order_relaxed)) {
+    }
+}
+
 static void *worker_main(void *arg)
 {
     raio *io = arg;
     float blk[RDSP_BLOCK];
     int discarding = 0;   /* playback backlog latch, see raio_playback_discard */
     const struct timespec nap = { 0, 1000000 };   /* 1 ms */
+
+    /* Real-time setup, on this thread: the time-constraint policy first, then
+       the device's workgroup. Failures are only reported (start_worker logs
+       them); the worker runs either way. */
+    thread_time_constraint_policy_data_t policy = io->rt_policy;
+    kern_return_t kr = thread_policy_set(pthread_mach_thread_np(pthread_self()), THREAD_TIME_CONSTRAINT_POLICY,
+                                         (thread_policy_t)&policy, THREAD_TIME_CONSTRAINT_POLICY_COUNT);
+    os_workgroup_t wg = io->workgroup;   /* written before pthread_create */
+    os_workgroup_join_token_s join_token;
+    int join_rc = wg ? os_workgroup_join(wg, &join_token) : 0;
+    atomic_store_explicit(&io->rt_policy_kr, (int)kr, memory_order_relaxed);
+    atomic_store_explicit(&io->rt_join_rc, join_rc, memory_order_relaxed);
+    atomic_store_explicit(&io->rt_reported, true, memory_order_release);
+
     while (atomic_load_explicit(&io->worker_run, memory_order_acquire)) {
         if (!atomic_load_explicit(&io->audio_flowing, memory_order_relaxed)) {
             nanosleep(&nap, NULL);
@@ -196,7 +251,14 @@ static void *worker_main(void *arg)
             continue;
         }
         rdsp_ring_read(io->capture, blk, RDSP_BLOCK);
+        uint64_t t0 = mach_absolute_time();
         rdsp_chain_process(io->chain, blk, blk);
+        uint64_t ticks = mach_absolute_time() - t0;
+        /* Stored before the block counts as processed, so a reader that has
+           seen the count also sees this block's time. */
+        max_raise(&io->blk_max, ticks);
+        atomic_fetch_add_explicit(&io->blk_sum, ticks, memory_order_relaxed);
+        atomic_fetch_add_explicit(&io->blk_count, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(&io->blocks_processed, 1, memory_order_relaxed);
         /* Playback backlog (zeros played during a hiccup, real audio queued behind):
            discard produced blocks until the fill is back at the pre-fill target, so
@@ -205,6 +267,7 @@ static void *worker_main(void *arg)
         if (discarding || rdsp_ring_write(io->playback, blk, RDSP_BLOCK) < RDSP_BLOCK)
             atomic_fetch_add_explicit(&io->overruns, 1, memory_order_relaxed);
     }
+    if (wg && join_rc == 0) os_workgroup_leave(wg, &join_token);
     atomic_store_explicit(&io->worker_done, true, memory_order_release);
     return NULL;
 }
@@ -261,6 +324,19 @@ static void request_io_buffer(AudioObjectID dev, const char *which)
         os_log(OS_LOG_DEFAULT, "radio_audio_io: %{public}s device refused a %d-frame buffer (status %d); keeping %u",
                which, RAIO_IO_BUFFER, (int)st, get_u32(dev, kAudioDevicePropertyBufferFrameSize,
                                                          kAudioObjectPropertyScopeGlobal));
+}
+
+/* The device's I/O thread workgroup (+1 reference, the caller releases it),
+   or NULL with the failing status in *status. */
+static os_workgroup_t io_workgroup(AudioObjectID dev, OSStatus *status)
+{
+    AudioObjectPropertyAddress a = addr(kAudioDevicePropertyIOThreadOSWorkgroup, kAudioObjectPropertyScopeGlobal);
+    os_workgroup_t wg = NULL;
+    UInt32 size = sizeof wg;
+    *status = AudioObjectGetPropertyData(dev, &a, 0, NULL, &size, &wg);
+    if (*status != noErr) return NULL;
+    if (!wg) *status = kAudioHardwareUnspecifiedError;
+    return wg;
 }
 
 /* Device latency + safety offset + first stream's latency + I/O buffer, in RDSP_RATE frames. */
@@ -368,6 +444,17 @@ static OSStatus setup_output(raio *io, AudioDeviceID dev)
 
 /* ---- public API --------------------------------------------------------- */
 
+/* Mach absolute-time ticks are numer/denom nanoseconds each. */
+static uint64_t ns_to_ticks(const raio *io, uint64_t ns)
+{
+    return ns * io->timebase.denom / io->timebase.numer;
+}
+
+static uint64_t ticks_to_ns(const raio *io, uint64_t ticks)
+{
+    return ticks * io->timebase.numer / io->timebase.denom;
+}
+
 raio *raio_create(rdsp_ring *capture, rdsp_ring *playback, rdsp_chain *chain)
 {
     if (!capture || !playback || !chain) return NULL;
@@ -386,6 +473,17 @@ raio *raio_create(rdsp_ring *capture, rdsp_ring *playback, rdsp_chain *chain)
     atomic_init(&io->underruns, 0);
     atomic_init(&io->in_peak, 0u);
     atomic_init(&io->out_peak, 0u);
+    atomic_init(&io->rt_policy_kr, 0);
+    atomic_init(&io->rt_join_rc, 0);
+    atomic_init(&io->rt_reported, false);
+    atomic_init(&io->blk_max, 0);
+    atomic_init(&io->blk_sum, 0);
+    atomic_init(&io->blk_count, 0);
+    mach_timebase_info(&io->timebase);
+    io->rt_policy.period      = (uint32_t)ns_to_ticks(io, RAIO_RT_PERIOD_NS);
+    io->rt_policy.computation = (uint32_t)ns_to_ticks(io, RAIO_RT_COMPUTATION_NS);
+    io->rt_policy.constraint  = (uint32_t)ns_to_ticks(io, RAIO_RT_CONSTRAINT_NS);
+    io->rt_policy.preemptible = TRUE;
     return io;
 }
 
@@ -435,10 +533,37 @@ void raio_stop(raio *io)
         }
         io->worker_started = 0;
     }
+    /* The worker has left the workgroup (or never started). A hung worker is
+       still in it: leak it with the rest. */
+    if (io->workgroup && !io->poisoned) {
+        os_release(io->workgroup);
+        io->workgroup = NULL;
+    }
+    io->workgroup_status = 0;
     io->latency_frames = 0;
 }
 
 int raio_is_poisoned(const raio *io) { return io->poisoned; }
+
+/* Waits briefly for the new worker's real-time setup report and logs a
+   failure, once per io. A report that is late is not waited for. */
+static void log_rt_setup(raio *io)
+{
+    if (io->rt_logged) return;
+    const struct timespec nap = { 0, 1000000 };   /* 1 ms */
+    const long long deadline = now_ns() + RAIO_SETUP_WAIT_NS;
+    bool reported;
+    while (!(reported = atomic_load_explicit(&io->rt_reported, memory_order_acquire)) && now_ns() < deadline)
+        nanosleep(&nap, NULL);
+    if (!reported) return;
+    int kr = atomic_load_explicit(&io->rt_policy_kr, memory_order_relaxed);
+    int join_rc = atomic_load_explicit(&io->rt_join_rc, memory_order_relaxed);
+    if (kr == KERN_SUCCESS && join_rc == 0 && io->workgroup_status == noErr) return;
+    os_log_error(OS_LOG_DEFAULT, "radio_audio_io: worker real-time setup failed (0 = ok): thread_policy_set %d, "
+                 "output device workgroup status %d, os_workgroup_join %d; the worker runs without what failed",
+                 kr, (int)io->workgroup_status, join_rc);
+    io->rt_logged = 1;
+}
 
 /* Clears worker_done, sets worker_run and starts the worker. Returns the pthread_create result. */
 static int start_worker(raio *io)
@@ -447,11 +572,13 @@ static int start_worker(raio *io)
     pthread_attr_init(&attr);
     pthread_attr_set_qos_class_np(&attr, QOS_CLASS_USER_INTERACTIVE, 0);
     atomic_store_explicit(&io->worker_done, false, memory_order_relaxed);
+    atomic_store_explicit(&io->rt_reported, false, memory_order_relaxed);
     atomic_store_explicit(&io->worker_run, true, memory_order_release);
     int rc = pthread_create(&io->worker, &attr, worker_main, io);
     pthread_attr_destroy(&attr);
     if (rc == 0) io->worker_started = 1;
     else atomic_store_explicit(&io->worker_run, false, memory_order_relaxed);
+    if (rc == 0) log_rt_setup(io);
     return rc;
 }
 
@@ -492,6 +619,8 @@ int raio_start(raio *io, unsigned int input_device_id, unsigned int output_devic
 
     /* No audio from before this start (replug, output switch) may play. */
     rdsp_chain_reset_audio(io->chain);
+    /* Released by raio_stop once the worker has left it. */
+    io->workgroup = io_workgroup(output_device_id, &io->workgroup_status);
     if (start_worker(io) != 0) { st = kAudioHardwareUnspecifiedError; goto fail; }
 
     if ((st = AudioOutputUnitStart(io->out_unit)) != noErr) goto fail;
@@ -536,4 +665,16 @@ float raio_output_peak(raio *io) { return peak_take(&io->out_peak); }
 
 int raio_device_latency_frames(const raio *io) { return io->latency_frames; }
 
-void raio_block_time_us(raio *io, int *max_us, int *mean_us) { (void)io; *max_us = 0; *mean_us = 0; }
+
+void raio_block_time_us(raio *io, int *max_us, int *mean_us)
+{
+    /* Three separate exchanges: a block finishing in between can land its
+       sum in this read and its count in the next. Display only. */
+    uint64_t max = atomic_exchange_explicit(&io->blk_max, 0, memory_order_relaxed);
+    uint64_t sum = atomic_exchange_explicit(&io->blk_sum, 0, memory_order_relaxed);
+    uint64_t count = atomic_exchange_explicit(&io->blk_count, 0, memory_order_relaxed);
+    uint64_t max_ns = ticks_to_ns(io, max);
+    uint64_t mean_ns = count ? ticks_to_ns(io, sum / count) : 0;
+    *max_us = max_ns / 1000 > INT_MAX ? INT_MAX : (int)(max_ns / 1000);
+    *mean_us = mean_ns / 1000 > INT_MAX ? INT_MAX : (int)(mean_ns / 1000);
+}
