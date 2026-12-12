@@ -28,16 +28,30 @@ final class AppModel {
         didSet { if bypass != oldValue { pushParams() } }
     }
 
+    /// True while "Hold to compare" is pressed.
+    var isHoldingCompare: Bool { bypassBeforeHold != nil }
+    /// `bypass` as it was when the hold began; nil when not holding.
+    private var bypassBeforeHold: Bool?
+
+    /// The devices last read by `refreshDevices()`.
+    private(set) var devices: [AudioDevice] = []
+
+    /// The Settings tab to show when Settings next opens. The panel's "Choose an input…" and
+    /// "Choose output…" set it to Devices.
+    var settingsTab: SettingsTab = .devices
+
     /// Refreshed by `refreshMeters()`.
     private(set) var levels: (input: Float, output: Float) = (0, 0)
     private(set) var latencyMs = 0
 
     @ObservationIgnored private let engine: EngineControlling
     @ObservationIgnored private let store: SettingsStore
+    @ObservationIgnored private let deviceList: DeviceListing
 
-    init(engine: EngineControlling, store: SettingsStore) {
+    init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices()) {
         self.engine = engine
         self.store = store
+        self.deviceList = deviceList
         var loaded = store.load()
         loaded.repairProfiles()
         settings = loaded
@@ -64,6 +78,13 @@ final class AppModel {
             edited.name = settings.profiles[selectedIndex].name
             settings.profiles[selectedIndex] = edited
         }
+    }
+
+    /// Changes the selected profile in place (the panel's controls).
+    func editCurrentProfile(_ change: (inout Profile) -> Void) {
+        var p = currentProfile
+        change(&p)
+        currentProfile = p
     }
 
     func selectProfile(named name: String) {
@@ -139,9 +160,26 @@ final class AppModel {
             engine.start()
         } else {
             engine.stop()
+            bypassBeforeHold = nil
             bypass = false
         }
         isOn = on
+    }
+
+    /// "Hold to compare" pressed: unfiltered audio until `endHoldToCompare()`. Does nothing
+    /// while off. Shares `bypass` with the shortcut.
+    func beginHoldToCompare() {
+        guard isOn, bypassBeforeHold == nil else { return }
+        bypassBeforeHold = bypass
+        bypass = true
+    }
+
+    /// "Hold to compare" released: bypass returns to what it was before the press, so a hold
+    /// while the shortcut has bypass on leaves it on.
+    func endHoldToCompare() {
+        guard let prior = bypassBeforeHold else { return }
+        bypassBeforeHold = nil
+        bypass = prior
     }
 
     /// Restarts the engine with the current params (the panel's "Try now"). Does nothing
@@ -157,16 +195,27 @@ final class AppModel {
 
     /// The menu-bar icon's drawing for the current state.
     var iconForm: IconForm {
-        RadioMonitor.iconForm(state: effectiveState(state, isOn: isOn),
-                              nrActive: nrActive(nrStatus: nrStatus, nrOn: currentProfile.nrOn),
-                              bypass: bypass)
+        RadioMonitor.iconForm(state: effectiveState(state, isOn: isOn), nrStatus: nrStatus,
+                              nrOn: currentProfile.nrOn, bypass: bypass)
     }
 
     /// The panel's status marker, words and action for the current state.
     var statusLine: StatusLine {
         RadioMonitor.statusLine(state: state, isOn: isOn, nrStatus: nrStatus, nrOn: currentProfile.nrOn,
                                 bypass: bypass, latencyMs: latencyMs,
-                                inputName: settings.input?.name ?? "")
+                                inputName: settings.input?.name ?? "", outputName: outputName)
+    }
+
+    /// The output picker's rows, from the devices last read, and the row of the saved choice.
+    var outputMenu: (items: [OutputMenuItem], selectedID: String) {
+        RadioMonitor.outputMenu(devices: devices, input: settings.input, current: settings.output)
+    }
+
+    /// Reads the device list again. The panel calls this when it opens and when the engine's
+    /// state changes (a device came or went).
+    func refreshDevices() {
+        let now = deviceList.devices()
+        if now != devices { devices = now }
     }
 
     /// Reads levels and latency from the engine. The panel calls this on a 100 ms timer while
@@ -177,6 +226,11 @@ final class AppModel {
     }
 
     // MARK: - Private
+
+    private var outputName: String {
+        if case .device(let ref) = settings.output { return ref.name }
+        return ""
+    }
 
     private var selectedIndex: Int { index(of: settings.selectedProfileName) ?? 0 }
 
@@ -203,4 +257,9 @@ final class AppModel {
             pushParams()
         }
     }
+}
+
+/// The Settings window's tabs (Settings.dc.html).
+enum SettingsTab: String, CaseIterable {
+    case devices, profiles, noiseReduction, general, about
 }

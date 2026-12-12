@@ -1,0 +1,107 @@
+import AppKit
+import SwiftUI
+
+/// Title and on/off switch, the status line with its marker, the meters, and where the person
+/// can act, the state's message and its one button (Panel.dc.html, PanelStates.dc.html).
+struct PanelHeader: View {
+    let model: AppModel
+    @Environment(\.openSettings) private var openSettings
+    @State private var showingDetails = false
+
+    var body: some View {
+        let line = model.statusLine
+        let isOn = model.isOn
+        // Monitoring puts its detail on the status row; every other state explains itself below.
+        let inline = line.marker == .filledCircle
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Radio Monitor")
+                    .font(.system(size: 15, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                Toggle("Monitoring", isOn: Binding(get: { isOn }, set: { model.setOn($0) }))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+            }
+            HStack(spacing: 8) {
+                StatusMarkerView(marker: line.marker)
+                Text(line.word).fontWeight(.semibold)
+                if inline {
+                    Text(line.detail).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .font(.system(size: 13))
+            .accessibilityElement(children: .combine)
+            MetersView(input: isOn ? meterFraction(peak: model.levels.input) : 0,
+                       output: isOn ? meterFraction(peak: model.levels.output) : 0)
+            if !inline {
+                Text(line.detail)
+                    .font(.system(size: 13))
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let action = line.action {
+                    Button { perform(action) } label: {
+                        Text(action.title).fontWeight(.semibold).frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                }
+                if showingDetails, let details = line.details {
+                    Text(details)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .onChange(of: line.details) { showingDetails = false }
+    }
+
+    private func perform(_ action: StatusAction) {
+        switch action {
+        case .openPrivacySettings:
+            NSWorkspace.shared.open(StatusAction.privacySettingsURL)
+        case .chooseInput, .chooseOutput:
+            model.settingsTab = .devices
+            openSettings()
+            NSApp.activate()
+        case .retry:
+            model.retry()
+        case .showDetails:
+            showingDetails.toggle()
+        }
+    }
+}
+
+/// Square = off, dashed ring = starting, filled circle = monitoring, triangle = needs
+/// attention (README.md; shapes from PanelStates.dc.html, 12 x 12).
+struct StatusMarkerView: View {
+    let marker: StatusMarker
+
+    var body: some View {
+        Canvas { context, _ in
+            switch marker {
+            case .square:
+                context.fill(Path(roundedRect: CGRect(x: 2, y: 2, width: 8, height: 8), cornerRadius: 1),
+                             with: .color(PanelStyle.offGrey))
+            case .dashedRing:
+                context.stroke(Path(ellipseIn: CGRect(x: 2, y: 2, width: 8, height: 8)),
+                               with: .color(PanelStyle.ringGrey),
+                               style: StrokeStyle(lineWidth: 1.6, dash: [2, 1.6]))
+            case .filledCircle:
+                context.fill(Path(ellipseIn: CGRect(x: 1.5, y: 1.5, width: 9, height: 9)),
+                             with: .color(PanelStyle.good))
+            case .triangle:
+                var p = Path()
+                p.move(to: CGPoint(x: 6, y: 0.8))
+                p.addLine(to: CGPoint(x: 11.4, y: 10.8))
+                p.addLine(to: CGPoint(x: 0.6, y: 10.8))
+                p.closeSubpath()
+                context.fill(p, with: .color(PanelStyle.attention))
+            }
+        }
+        .frame(width: 12, height: 12)
+        .accessibilityHidden(true)
+    }
+}

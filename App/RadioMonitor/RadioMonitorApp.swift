@@ -15,14 +15,16 @@ struct RadioMonitorApp: App {
 
     init() {
         guard !Self.isTestHost else { return }
-        let engine = Engine(catalog: CoreAudioDeviceCatalog(), permission: MicrophonePermission())
-        _model = State(initialValue: AppModel(engine: engine, store: SettingsStore(defaults: .standard)))
+        let catalog = CoreAudioDeviceCatalog()      // the engine watches it; the pickers list it
+        let engine = Engine(catalog: catalog, permission: MicrophonePermission())
+        _model = State(initialValue: AppModel(engine: engine, store: SettingsStore(defaults: .standard),
+                                              deviceList: catalog))
     }
 
     var body: some Scene {
         MenuBarExtra {
             if let model {
-                PlaceholderPanel(model: model)
+                PanelView(model: model)
             } else {
                 Text("Radio Monitor")
             }
@@ -42,17 +44,9 @@ private struct MenuBarLabel: View {
     let model: AppModel?
 
     var body: some View {
-        MenuBarIcon(form: model?.iconForm ?? .off)     // read here so the label observes it
-    }
-}
-
-/// Stands in for the panel until Task 23 builds it.
-private struct PlaceholderPanel: View {
-    let model: AppModel
-
-    var body: some View {
-        let isOn = model.isOn      // read here so the view observes it
-        Toggle("Monitoring", isOn: Binding(get: { isOn }, set: { model.setOn($0) }))
-            .padding()
+        let form = model?.iconForm ?? .off     // read here so the label observes it
+        MenuBarIcon(form: form)
+            .accessibilityLabel("Radio Monitor")
+            .accessibilityValue(form.accessibilityName)
     }
 }

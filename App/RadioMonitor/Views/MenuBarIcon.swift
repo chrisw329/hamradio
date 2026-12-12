@@ -14,7 +14,10 @@ struct MenuBarIcon: View {
     static func image(for form: IconForm) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             guard let cg = NSGraphicsContext.current?.cgContext else { return false }
+            // The knockout marks clear pixels; the layer keeps that to the icon's own drawing.
+            cg.beginTransparencyLayer(auxiliaryInfo: nil)
             draw(form, in: cg)
+            cg.endTransparencyLayer()
             return true
         }
         image.isTemplate = true
@@ -61,6 +64,10 @@ struct MenuBarIcon: View {
         case .monitoringNROn:
             // Filter badge: filled circle (14.6, 14.6) r 2.7, no stroke.
             cg.fillEllipse(in: CGRect(x: 14.6 - 2.7, y: 14.6 - 2.7, width: 5.4, height: 5.4))
+            // Knockout dash: M13.4 14.6 H15.8, stroke 1.
+            knockout(cg) {
+                cg.move(to: CGPoint(x: 13.4, y: 14.6)); cg.addLine(to: CGPoint(x: 15.8, y: 14.6))
+            }
         case .attention:
             // Warning badge: M14.6 10.6 L18 16.9 H11.2 Z, filled, stroke 0.6 with round joins.
             cg.move(to: CGPoint(x: 14.6, y: 10.6))
@@ -70,9 +77,26 @@ struct MenuBarIcon: View {
             cg.setLineWidth(0.6)
             cg.setLineJoin(.round)
             cg.drawPath(using: .fillStroke)
+            // Knockout "!": M14.6 12.7 V14.6 M14.6 15.8 V15.9, stroke 1.
+            knockout(cg) {
+                cg.move(to: CGPoint(x: 14.6, y: 12.7)); cg.addLine(to: CGPoint(x: 14.6, y: 14.6))
+                cg.move(to: CGPoint(x: 14.6, y: 15.8)); cg.addLine(to: CGPoint(x: 14.6, y: 15.9))
+            }
         case .off, .starting, .monitoringNROff:
             break
         }
+    }
+
+    /// Strokes the path `build` adds with the clear blend mode, width 1 and round caps, so the
+    /// menu bar shows through.
+    nonisolated private static func knockout(_ cg: CGContext, _ build: () -> Void) {
+        cg.saveGState()
+        cg.setBlendMode(.clear)
+        cg.setLineWidth(1)
+        cg.setLineCap(.round)
+        build()
+        cg.strokePath()
+        cg.restoreGState()
     }
 
     nonisolated private static func arc(_ cg: CGContext, from a: (CGFloat, CGFloat), control c: (CGFloat, CGFloat),
@@ -82,7 +106,7 @@ struct MenuBarIcon: View {
     }
 }
 
-private extension IconForm {
+extension IconForm {
     /// The names in Main.dc.html.
     var accessibilityName: String {
         switch self {

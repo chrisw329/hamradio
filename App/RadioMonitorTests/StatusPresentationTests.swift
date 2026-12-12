@@ -6,11 +6,12 @@ import RadioEngine
 
 struct StatusPresentationTests {
     private let input = "USB PnP Sound Device"
+    private let output = "External Headphones"
 
     private func line(_ state: EngineState, isOn: Bool = true, nr: NRStatus = .ready(.standard),
                       nrOn: Bool = true, bypass: Bool = false, latency: Int = 78) -> StatusLine {
         statusLine(state: state, isOn: isOn, nrStatus: nr, nrOn: nrOn, bypass: bypass,
-                   latencyMs: latency, inputName: input)
+                   latencyMs: latency, inputName: input, outputName: output)
     }
 
     /// Every `EngineState` case. The switch has no `default`, so a new case breaks this build.
@@ -61,8 +62,12 @@ struct StatusPresentationTests {
         #expect(line(.reconnecting(attempt: 1)).detail.contains("Trying again in 2 s."))
         #expect(line(.outputUnavailable) == StatusLine(
             word: "Output not available",
-            detail: "The chosen output isn’t connected. Radio Monitor won’t switch to another output by itself.",
-            marker: .triangle, action: nil))
+            detail: "External Headphones isn’t connected. Radio Monitor won’t switch to another output by itself.",
+            marker: .triangle, action: .chooseOutput))
+        // Following the Mac's output: no device name to give.
+        #expect(statusLine(state: .outputUnavailable, isOn: true, nrStatus: .idle, nrOn: true, bypass: false,
+                           latencyMs: 0, inputName: input, outputName: "").detail
+                == "The chosen output isn’t connected. Radio Monitor won’t switch to another output by itself.")
         #expect(line(.failed(reason: "The audio device is busy.")) == StatusLine(
             word: "Problem", detail: "The audio device is busy.", marker: .triangle, action: .retry))
     }
@@ -89,10 +94,15 @@ struct StatusPresentationTests {
 
     @Test func noiseReductionFailureKeepsAudioAndGivesTheReason() {
         let reason = "Noise reduction could not start"
-        let none = line(.running, nr: .failed(reason: reason, active: nil))
-        #expect(none.word == "Monitoring")
-        #expect(none.marker == .filledCircle)          // audio still flows
-        #expect(none.detail == "Noise reduction off · Noise reduction could not start")
+        // The design's "Problem" card: audio still flows, NR is off, the reason is one click away.
+        #expect(line(.running, nr: .failed(reason: reason, active: nil)) == StatusLine(
+            word: "Noise reduction unavailable",
+            detail: "The noise-reduction model failed to load. Audio is still playing with noise reduction off.",
+            marker: .triangle, action: .showDetails, details: reason))
+        // Comparing does not hide it: the failure outlasts the compare.
+        #expect(line(.running, nr: .failed(reason: reason, active: nil), bypass: true).word
+                == "Noise reduction unavailable")
+        // A failed model change with the previous model still playing: monitoring as usual.
         #expect(line(.running, nr: .failed(reason: reason, active: .standard)).detail
                 == "NNR Standard · Noise reduction could not start")
         #expect(line(.running, nr: .failed(reason: reason, active: .premium)).detail
@@ -114,16 +124,16 @@ struct StatusPresentationTests {
 
     @Test func waitingNamesTheInput() {
         let l = statusLine(state: .waitingForInput, isOn: true, nrStatus: .idle, nrOn: true, bypass: false,
-                           latencyMs: 0, inputName: "Some Interface")
+                           latencyMs: 0, inputName: "Some Interface", outputName: "")
         #expect(l.word == "Waiting for radio interface")
         #expect(l.detail == "Some Interface isn’t connected. Plug in the Digirig and monitoring resumes on its own.")
         #expect(l.marker == .triangle)
         #expect(l.action == .chooseInput)
         // No input chosen.
         #expect(statusLine(state: .waitingForInput, isOn: true, nrStatus: .idle, nrOn: true, bypass: false,
-                           latencyMs: 0, inputName: "").detail.hasPrefix("The radio interface isn’t connected."))
+                           latencyMs: 0, inputName: "", outputName: "").detail.hasPrefix("The radio interface isn’t connected."))
         #expect(statusLine(state: .starting, isOn: true, nrStatus: .idle, nrOn: false, bypass: false,
-                           latencyMs: 0, inputName: "").detail == "Opening the radio interface. Usually under a second.")
+                           latencyMs: 0, inputName: "", outputName: "").detail == "Opening the radio interface. Usually under a second.")
     }
 
     @Test func switchAndEngineDisagree() {
@@ -144,6 +154,7 @@ struct StatusPresentationTests {
     }
 
     @Test func iconFormsMatchStates() {
+        // (state, NR on in the profile with a ready model, bypass, form)
         let table: [(EngineState, Bool, Bool, IconForm)] = [
             (.off, false, false, .off),
             (.off, true, false, .off),
@@ -157,9 +168,61 @@ struct StatusPresentationTests {
             (.permissionNeeded, false, false, .attention),
             (.failed(reason: "x"), false, false, .attention),
         ]
-        for (state, nrActive, bypass, form) in table {
-            #expect(iconForm(state: state, nrActive: nrActive, bypass: bypass) == form, "\(state) \(nrActive) \(bypass)")
+        for (state, nrOn, bypass, form) in table {
+            #expect(iconForm(state: state, nrStatus: .ready(.standard), nrOn: nrOn, bypass: bypass) == form,
+                    "\(state) \(nrOn) \(bypass)")
         }
+    }
+
+    @Test func noiseReductionOnlyFailureNeedsAttention() {
+        let failed = NRStatus.failed(reason: "x", active: nil)
+        #expect(iconForm(state: .running, nrStatus: failed, nrOn: true, bypass: false) == .attention)
+        #expect(iconForm(state: .running, nrStatus: failed, nrOn: true, bypass: true) == .attention)
+        // NR off in the profile: the failure is not heard.
+        #expect(iconForm(state: .running, nrStatus: failed, nrOn: false, bypass: false) == .monitoringNROff)
+        // The previous model still plays.
+        #expect(iconForm(state: .running, nrStatus: .failed(reason: "x", active: .standard), nrOn: true,
+                         bypass: false) == .monitoringNROn)
+        // Still loading is not a failure.
+        #expect(iconForm(state: .running, nrStatus: .loading(.standard), nrOn: true, bypass: false) == .monitoringNROff)
+        #expect(iconForm(state: .starting, nrStatus: failed, nrOn: true, bypass: false) == .starting)
+    }
+
+    @Test func actionTitlesFollowTheDesign() {
+        #expect(StatusAction.retry.title == "Try now")
+        #expect(StatusAction.chooseOutput.title == "Choose output…")
+        #expect(StatusAction.openPrivacySettings.title == "Open System Settings")
+        #expect(StatusAction.showDetails.title == "Show details")
+        #expect(StatusAction.chooseInput.title == "Choose an input…")
+        #expect(StatusAction.privacySettingsURL.absoluteString
+                == "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+    }
+
+    /// The badges carry knockout marks (Main.dc.html): a dash through the NR badge and a "!"
+    /// in the warning triangle, cut out of the template so the menu bar shows through.
+    @MainActor @Test func badgesHaveKnockoutMarks() throws {
+        func alpha(_ form: IconForm, _ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
+            let scale: CGFloat = 8
+            let side = Int(18 * scale)
+            let rep = try #require(NSBitmapImageRep(
+                bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: 0, bitsPerPixel: 0))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+            MenuBarIcon.image(for: form).draw(in: NSRect(x: 0, y: 0, width: side, height: side))
+            NSGraphicsContext.restoreGraphicsState()
+            // Bitmap pixels are addressed from the top left, as the SVG is.
+            return try #require(rep.colorAt(x: Int(x * scale), y: Int(y * scale))).alphaComponent
+        }
+        // NR badge: the dash M13.4 14.6 H15.8 is clear, the badge around it is solid.
+        #expect(try alpha(.monitoringNROn, 14.6, 14.6) == 0)
+        #expect(try alpha(.monitoringNROn, 14.6, 16.6) > 0.9)
+        #expect(try alpha(.monitoringNROn, 14.6, 12.6) > 0.9)
+        // Warning badge: the stroke of the "!" (M14.6 12.7 V14.6) and its dot (15.8) are clear.
+        #expect(try alpha(.attention, 14.6, 13.6) == 0)
+        #expect(try alpha(.attention, 14.6, 15.85) == 0)
+        #expect(try alpha(.attention, 12.6, 16.2) > 0.9)
     }
 
     @Test func nrIsActiveOnlyWithAnInstalledModel() {

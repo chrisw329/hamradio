@@ -1,3 +1,4 @@
+import Foundation
 import RadioEngine
 
 // What the menu-bar icon and the top of the panel show for each state. Words and messages
@@ -17,7 +18,22 @@ enum StatusMarker {
 
 /// The one button the panel offers in a state, where the person can act.
 enum StatusAction {
-    case openPrivacySettings, chooseInput, retry
+    case openPrivacySettings, chooseInput, chooseOutput, retry, showDetails
+
+    /// The button's words (PanelStates.dc.html).
+    var title: String {
+        switch self {
+        case .openPrivacySettings: "Open System Settings"
+        case .chooseInput: "Choose an input…"
+        case .chooseOutput: "Choose output…"
+        case .retry: "Try now"
+        case .showDetails: "Show details"
+        }
+    }
+
+    /// System Settings → Privacy & Security → Microphone.
+    static let privacySettingsURL =
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
 }
 
 struct StatusLine: Equatable {
@@ -25,6 +41,8 @@ struct StatusLine: Equatable {
     var detail: String
     var marker: StatusMarker
     var action: StatusAction?
+    /// What "Show details" reveals.
+    var details: String? = nil
 }
 
 /// The state to show, given the switch. The switch leads while the engine catches up: on with
@@ -44,19 +62,32 @@ func nrActive(nrStatus: NRStatus, nrOn: Bool) -> Bool {
     }
 }
 
+/// True when the profile wants noise reduction and no model could be installed: audio flows
+/// without it, and the panel shows the design's "Problem" card.
+func nrFailedWithoutModel(nrStatus: NRStatus, nrOn: Bool) -> Bool {
+    guard nrOn, case .failed(_, nil) = nrStatus else { return false }
+    return true
+}
+
 /// Pass the state through `effectiveState` first: this does not see the switch.
-func iconForm(state: EngineState, nrActive: Bool, bypass: Bool) -> IconForm {
+func iconForm(state: EngineState, nrStatus: NRStatus, nrOn: Bool, bypass: Bool) -> IconForm {
     switch state {
     case .off: .off
     case .starting: .starting
-    case .running: nrActive && !bypass ? .monitoringNROn : .monitoringNROff
+    case .running:
+        if nrFailedWithoutModel(nrStatus: nrStatus, nrOn: nrOn) {
+            .attention
+        } else {
+            nrActive(nrStatus: nrStatus, nrOn: nrOn) && !bypass ? .monitoringNROn : .monitoringNROff
+        }
     case .waitingForInput, .reconnecting, .outputUnavailable, .permissionNeeded, .failed: .attention
     }
 }
 
-/// `inputName` is the chosen input's name, or empty when none is chosen.
+/// `inputName` is the chosen input's name, or empty when none is chosen. `outputName` is the
+/// chosen output device's name, or empty when following the Mac's sound output.
 func statusLine(state: EngineState, isOn: Bool, nrStatus: NRStatus, nrOn: Bool, bypass: Bool,
-                latencyMs: Int, inputName: String) -> StatusLine {
+                latencyMs: Int, inputName: String, outputName: String) -> StatusLine {
     let input = inputName.isEmpty ? "the radio interface" : inputName
     let inputAtStart = inputName.isEmpty ? "The radio interface" : inputName
     switch effectiveState(state, isOn: isOn) {
@@ -70,6 +101,13 @@ func statusLine(state: EngineState, isOn: Bool, nrStatus: NRStatus, nrOn: Bool, 
         return StatusLine(word: "Starting…", detail: "Opening \(input)\(loading). Usually under a second.",
                           marker: .dashedRing, action: nil)
     case .running:
+        // A failure outlasts a compare, so it wins over "Comparing".
+        if nrFailedWithoutModel(nrStatus: nrStatus, nrOn: nrOn), case .failed(let reason, _) = nrStatus {
+            return StatusLine(
+                word: "Noise reduction unavailable",
+                detail: "The noise-reduction model failed to load. Audio is still playing with noise reduction off.",
+                marker: .triangle, action: .showDetails, details: reason)
+        }
         return StatusLine(word: "Monitoring",
                           detail: monitoringDetail(nrStatus: nrStatus, nrOn: nrOn, bypass: bypass, latencyMs: latencyMs),
                           marker: .filledCircle, action: nil)
@@ -85,11 +123,11 @@ func statusLine(state: EngineState, isOn: Bool, nrStatus: NRStatus, nrOn: Bool, 
             detail: "The radio interface stopped sending audio. Trying again in \(seconds) s. Check the USB cable if this keeps happening.",
             marker: .triangle, action: .retry)
     case .outputUnavailable:
-        // The design names the output device; the chosen output is not passed in here.
+        let output = outputName.isEmpty ? "The chosen output" : outputName
         return StatusLine(
             word: "Output not available",
-            detail: "The chosen output isn’t connected. Radio Monitor won’t switch to another output by itself.",
-            marker: .triangle, action: nil)
+            detail: "\(output) isn’t connected. Radio Monitor won’t switch to another output by itself.",
+            marker: .triangle, action: .chooseOutput)
     case .permissionNeeded:
         return StatusLine(
             word: "Permission needed",
@@ -107,13 +145,14 @@ private func monitoringDetail(nrStatus: NRStatus, nrOn: Bool, bypass: Bool, late
     guard nrOn else { return off }
     switch nrStatus {
     case .idle: return "Noise reduction starting · \(latencyMs) ms"
-    case .loading(let model): return "\(label(model)) loading…"
-    case .ready(let model): return "\(label(model)) · \(latencyMs) ms"
-    case .failed(let reason, let active?): return "\(label(active)) · \(reason)"
-    case .failed(let reason, nil): return "Noise reduction off · \(reason)"
+    case .loading(let model): return "\(nrModelLabel(model)) loading…"
+    case .ready(let model): return "\(nrModelLabel(model)) · \(latencyMs) ms"
+    case .failed(let reason, let active?): return "\(nrModelLabel(active)) · \(reason)"
+    case .failed(let reason, nil): return "Noise reduction off · \(reason)"     // shown as a problem instead
     }
 }
 
-private func label(_ model: NRModel) -> String {
+/// The model's name, marked when experimental.
+func nrModelLabel(_ model: NRModel) -> String {
     model.isExperimental ? "\(model.displayName) (Experimental)" : model.displayName
 }
