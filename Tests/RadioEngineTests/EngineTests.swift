@@ -417,6 +417,43 @@ struct Rig {
         #expect(r.io.stopCount >= 1)
     }
 
+    /// A stall whose stop finds the worker hung reports the hung failure once, not the stall
+    /// reason first.
+    @Test func poisoningStallReportsOnce() async {
+        let r = Rig()
+        await r.startRunning()
+        var seen: [EngineState] = []
+        r.engine.onStateChange = { seen.append($0) }
+        r.io.workerFrozen = true
+        r.io.poisonOnStop = true
+        r.io.deliver()
+        r.engine.watchdogTick()
+        r.io.deliver()
+        r.engine.watchdogTick()
+        #expect(seen == [.failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor.")])
+    }
+
+    /// Once the io is poisoned nothing restarts it: neither a catalog change with the radio
+    /// interface present nor start().
+    @Test func hungFailureIsTerminal() async {
+        let r = Rig()
+        r.io.isPoisoned = true
+        r.io.startResult = -2
+        await r.start()
+        let hung = EngineState.failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor.")
+        #expect(r.engine.state == hung)
+        let starts = r.io.starts.count
+        var calls = 0
+        r.engine.onStateChange = { _ in calls += 1 }
+        r.catalog.fire()                  // the input is listed
+        #expect(r.engine.state == hung)
+        r.engine.start()
+        await r.engine.permissionTask?.value
+        #expect(r.engine.state == hung)
+        #expect(calls == 0)
+        #expect(r.io.starts.count == starts)
+    }
+
     @Test func healthyAudioKeepsRunning() async {
         let r = Rig()
         await r.startRunning()

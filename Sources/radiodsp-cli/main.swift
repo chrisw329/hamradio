@@ -12,10 +12,11 @@ func fail(_ msg: String, code: Int32) -> Never {
 let usage = """
 usage: radiodsp-cli <in.wav> <out.wav> [--profile voice|cw|am|raw] [--bandpass <low>,<high>] [--notch <hz>]
                     [--no-crash-limiter] [--gain <dB>] [--compare] [--nr off|standard|premium] [--strength 0..100]
-  defaults: --profile voice  --nr premium
+  defaults: --profile voice  --nr standard
   --bandpass and --notch override the profile's settings and turn that filter on.
-  --nr picks the noise-reduction model; off turns noise reduction off whatever the profile says
-  (only the voice profile turns it on). --strength overrides the profile's strength.
+  --nr picks the noise-reduction model (premium is experimental); off turns noise reduction off
+  whatever the profile says (only the voice profile turns it on). --strength overrides the
+  profile's strength.
 """
 
 var positional: [String] = []

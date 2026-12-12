@@ -37,21 +37,21 @@ private func fake(_ box: EngineBox) -> FakeNR {
     Unmanaged<FakeNR>.fromOpaque(box.pointer.pointee.state!).takeUnretainedValue()
 }
 
-/// Makes fake engines off the main actor. `failing` makes every creation fail; `premiumGate`
-/// holds Premium creations until it is signalled.
+/// Makes fake engines off the main actor. While `failing` is set every creation fails;
+/// `premiumGate` holds Premium creations until it is signalled.
 final class FakeFactory: NREngineFactory {
-    let failing: Bool
+    let failing: Atomic<Bool>
     let premiumGate: DispatchSemaphore?
     let made = Mutex<[FakeNR]>([])
 
     init(failing: Bool = false, premiumGate: DispatchSemaphore? = nil) {
-        self.failing = failing
+        self.failing = Atomic(failing)
         self.premiumGate = premiumGate
     }
 
     func make(_ model: NRModel) -> EngineBox? {
         if model == .premium { premiumGate?.wait() }
-        if failing { return nil }
+        if failing.load(ordering: .relaxed) { return nil }
         let state = FakeNR(model)
         made.withLock { $0.append(state) }
         return fakeEngine(state)
@@ -62,49 +62,74 @@ final class FakeFactory: NREngineFactory {
 
 @MainActor
 @Suite struct NoiseReductionTests {
-    @Test func startLoadsDefaultPremium() async {
+    @Test func startLoadsDefaultStandard() async {
         let r = Rig(nrFactory: FakeFactory())
         var seen: [NRStatus] = []
         r.engine.onNRStatusChange = { seen.append($0) }
-        #expect(r.engine.nrModel == .premium)
+        #expect(r.engine.nrModel == .standard)
         r.engine.start()
-        #expect(r.engine.nrStatus == .loading(.premium))
+        #expect(r.engine.nrStatus == .loading(.standard))
         await r.engine.nrSettled()
-        #expect(r.engine.nrStatus == .ready(.premium))
-        #expect(seen == [.loading(.premium), .ready(.premium)])
+        #expect(r.engine.nrStatus == .ready(.standard))
+        #expect(seen == [.loading(.standard), .ready(.standard)])
         #expect(r.io.offers.count == 1)
-        #expect(r.io.offers.map { fake($0).model } == [.premium])
+        #expect(r.io.offers.map { fake($0).model } == [.standard])
+    }
+
+    @Test func premiumIsExperimental() {
+        #expect(NRModel.premium.isExperimental)
+        #expect(!NRModel.standard.isExperimental)
+        #expect(NRModel.standard.displayName == "NNR Standard")
+        #expect(NRModel.premium.displayName == "NNR Premium")
+    }
+
+    /// Before the first start the status is idle, a model choice does not change it, and no
+    /// callback fires.
+    @Test func statusIdleBeforeStart() async {
+        let r = Rig(nrFactory: FakeFactory())
+        var seen: [NRStatus] = []
+        r.engine.onNRStatusChange = { seen.append($0) }
+        #expect(r.engine.nrStatus == .idle)
+        r.engine.nrModel = .premium
+        #expect(r.engine.nrStatus == .idle)
+        #expect(seen.isEmpty)
+        r.engine.start()
+        #expect(seen == [.loading(.premium)])
+        await r.engine.nrSettled()
     }
 
     @Test func modelChangeOffersNewEngine() async throws {
         let r = Rig(nrFactory: FakeFactory())
         await r.startRunning()
         await r.engine.nrSettled()
-        #expect(r.engine.nrStatus == .ready(.premium))
-        try #require(r.io.offers.count == 1)
-        let premium = fake(r.io.offers[0])     // read now: the engine frees the box below
-        r.engine.nrModel = .standard
-        #expect(r.engine.nrStatus == .loading(.standard))
-        await r.engine.nrSettled()
         #expect(r.engine.nrStatus == .ready(.standard))
+        try #require(r.io.offers.count == 1)
+        let standard = fake(r.io.offers[0])     // read now: the engine frees the box below
+        r.engine.nrModel = .premium
+        #expect(r.engine.nrStatus == .loading(.premium))
+        await r.engine.nrSettled()
+        #expect(r.engine.nrStatus == .ready(.premium))
         try #require(r.io.offers.count == 2)
-        let standard = fake(r.io.offers[1])
-        #expect(premium.model == .premium)
+        let premium = fake(r.io.offers[1])
         #expect(standard.model == .standard)
-        // The worker never ran, so the Standard offer displaced Premium: the engine frees it.
-        #expect(premium.destroyed.load(ordering: .relaxed) == 1)
-        #expect(standard.destroyed.load(ordering: .relaxed) == 0)
+        #expect(premium.model == .premium)
+        // The worker never ran, so the Premium offer displaced Standard: the engine frees it.
+        #expect(standard.destroyed.load(ordering: .relaxed) == 1)
+        #expect(premium.destroyed.load(ordering: .relaxed) == 0)
     }
 
+    /// A creation overtaken by a newer model change is freed, never offered. Creations run one
+    /// after another on the engine's queue, so the held Premium one is released before the
+    /// Standard one can run.
     @Test func staleCreationIsDropped() async throws {
         let gate = DispatchSemaphore(value: 0)
         let factory = FakeFactory(premiumGate: gate)
         let r = Rig(nrFactory: factory)
+        r.engine.nrModel = .premium
         r.engine.start()
         #expect(r.engine.nrStatus == .loading(.premium))
         r.engine.nrModel = .standard
-        await r.engine.nrLoadTask?.value          // Standard's creation; Premium is still held
-        #expect(r.engine.nrStatus == .ready(.standard))
+        #expect(r.engine.nrStatus == .loading(.standard))
         gate.signal()
         await r.engine.nrSettled()
         #expect(r.engine.nrStatus == .ready(.standard))
@@ -121,9 +146,43 @@ final class FakeFactory: NREngineFactory {
         let r = Rig(nrFactory: FakeFactory(failing: true))
         await r.startRunning()
         await r.engine.nrSettled()
-        #expect(r.engine.nrStatus == .failed(reason: "Noise reduction could not start"))
+        #expect(r.engine.nrStatus == .failed(reason: "Noise reduction could not start", active: nil))
         #expect(r.engine.state == .running)
         #expect(r.io.offers.isEmpty)
+    }
+
+    /// A failed model change leaves the previous engine installed, and the status says so.
+    @Test func failedModelChangeKeepsActive() async throws {
+        let factory = FakeFactory()
+        let r = Rig(nrFactory: factory)
+        await r.startRunning()
+        await r.engine.nrSettled()
+        #expect(r.engine.nrStatus == .ready(.standard))
+        factory.failing.store(true, ordering: .relaxed)
+        r.engine.nrModel = .premium
+        await r.engine.nrSettled()
+        #expect(r.engine.nrStatus == .failed(reason: "Noise reduction could not start", active: .standard))
+        try #require(r.io.offers.count == 1)
+        #expect(fake(r.io.offers[0]).destroyed.load(ordering: .relaxed) == 0)
+    }
+
+    /// Choosing the same model again retries after a failure, and does nothing otherwise.
+    @Test func sameModelRetriesAfterFailure() async {
+        let factory = FakeFactory(failing: true)
+        let r = Rig(nrFactory: factory)
+        await r.startRunning()
+        await r.engine.nrSettled()
+        #expect(r.engine.nrStatus == .failed(reason: "Noise reduction could not start", active: nil))
+        factory.failing.store(false, ordering: .relaxed)
+        r.engine.nrModel = .standard
+        #expect(r.engine.nrStatus == .loading(.standard))
+        await r.engine.nrSettled()
+        #expect(r.engine.nrStatus == .ready(.standard))
+        #expect(r.io.offers.map { fake($0).model } == [.standard])
+        r.engine.nrModel = .standard
+        await r.engine.nrSettled()
+        #expect(r.engine.nrStatus == .ready(.standard))
+        #expect(r.io.offers.count == 1)
     }
 
     @Test func retiredEnginesAreFreed() async {
@@ -146,16 +205,16 @@ final class FakeFactory: NREngineFactory {
         await r.engine.nrSettled()
         try #require(r.io.offers.count == 1)
         #expect(fake(r.io.offers[0]).destroyed.load(ordering: .relaxed) == 0)
-        #expect(r.engine.nrStatus == .ready(.premium))
+        #expect(r.engine.nrStatus == .ready(.standard))
     }
 
     /// Choosing a model before the first start loads only that model, once.
     @Test func modelChosenBeforeStartLoadsOnce() async {
         let r = Rig(nrFactory: FakeFactory())
-        r.engine.nrModel = .standard
+        r.engine.nrModel = .premium
         await r.start()
         await r.engine.nrSettled()
-        #expect(r.io.offers.map { fake($0).model } == [.standard])
-        #expect(r.engine.nrStatus == .ready(.standard))
+        #expect(r.io.offers.map { fake($0).model } == [.premium])
+        #expect(r.engine.nrStatus == .ready(.premium))
     }
 }

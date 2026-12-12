@@ -5,7 +5,7 @@ import RadioNNR
 public enum NRModel: String, Codable, Sendable, CaseIterable {
     case standard, premium
 
-    public static let defaultModel = NRModel.premium
+    public static let defaultModel = NRModel.standard
 
     public var displayName: String {
         switch self {
@@ -13,6 +13,9 @@ public enum NRModel: String, Codable, Sendable, CaseIterable {
         case .premium: "NNR Premium"
         }
     }
+
+    /// Premium is offered but labelled experimental (owner decision 2026-12-11).
+    public var isExperimental: Bool { self == .premium }
 
     /// The NNR model slot (`RDSP_NNR_STANDARD` / `RDSP_NNR_PREMIUM`).
     public var slot: Int32 {
@@ -23,10 +26,15 @@ public enum NRModel: String, Codable, Sendable, CaseIterable {
     }
 }
 
-/// Where the engine's noise reduction stands. While it is `loading` or `failed`, audio still
-/// flows: the chain treats noise reduction without an engine as off.
+/// Where the engine's noise reduction stands. Audio flows whatever the status: the chain
+/// treats noise reduction without an engine as off.
 public enum NRStatus: Equatable, Sendable {
-    case loading(NRModel), ready(NRModel), failed(reason: String)
+    /// Before the first `start()`: nothing has been asked for yet.
+    case idle
+    case loading(NRModel), ready(NRModel)
+    /// The latest creation failed. `active` is the model whose engine is still installed and
+    /// audible (the previous one, after a failed model change), or nil if none.
+    case failed(reason: String, active: NRModel?)
 }
 
 /// A malloc'd noise-reduction engine handed between threads. Whoever holds it owns it until
@@ -41,7 +49,7 @@ struct EngineBox: @unchecked Sendable {
     func free() { rdsp_nr_engine_free(pointer) }
 }
 
-/// Creates noise-reduction engines. Slow, so the engine calls it off the main actor.
+/// Creates noise-reduction engines. Slow, so the engine calls it on its own serial queue.
 protocol NREngineFactory: Sendable {
     func make(_ model: NRModel) -> EngineBox?
 }

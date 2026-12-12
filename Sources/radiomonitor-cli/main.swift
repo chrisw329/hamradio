@@ -6,9 +6,10 @@ let usage = """
 usage: radiomonitor-cli devices
        radiomonitor-cli run [--input <name>] [--output <name>|default] [--profile voice|cw|am|raw]
                             [--nr off|standard|premium] [--strength 0..100]
-  defaults: --input "USB PnP Sound Device"  --output default  --profile voice  --nr premium
-  --nr picks the noise-reduction model; off turns noise reduction off whatever the profile says
-  (only the voice profile turns it on). --strength overrides the profile's strength.
+  defaults: --input "USB PnP Sound Device"  --output default  --profile voice  --nr standard
+  --nr picks the noise-reduction model (premium is experimental); off turns noise reduction off
+  whatever the profile says (only the voice profile turns it on). --strength overrides the
+  profile's strength.
 """
 
 func fail(_ message: String) -> Never {
@@ -31,9 +32,11 @@ func describe(_ s: EngineState) -> String {
 
 func describe(_ s: NRStatus) -> String {
     switch s {
+    case .idle: return "idle"
     case .loading(let model): return "loading(\(model.rawValue))"
     case .ready(let model): return "ready(\(model.rawValue))"
-    case .failed(let reason): return "failed(reason: \(reason))"
+    case .failed(let reason, let active):
+        return "failed(reason: \(reason), active: \(active?.rawValue ?? "none"))"
     }
 }
 
