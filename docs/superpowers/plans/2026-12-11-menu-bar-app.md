@@ -14,7 +14,7 @@
 
 - macOS 26.0 deployment target, arm64. `export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in every shell.
 - The project is generated: `App/project.yml` is committed and `App/*.xcodeproj` is git-ignored. Build with `xcodegen generate --spec App/project.yml` then `xcodebuild -project App/RadioMonitor.xcodeproj -scheme RadioMonitor -configuration Debug build`. Test with `xcodebuild … test -destination 'platform=macOS'`.
-- Bundle ID `com.chris.RadioMonitor`. `LSUIElement` true (no Dock icon). `NSMicrophoneUsageDescription` = "Radio Monitor plays your radio's receive audio through this Mac." Entitlement `com.apple.security.device.audio-input`. Hardened runtime. App Sandbox off. Sign with "Apple Development", team `<TEAM_ID>`, automatic signing.
+- Bundle ID `com.chris.RadioMonitor`. `LSUIElement` true (no Dock icon). `NSMicrophoneUsageDescription` = "Radio Monitor plays your radio's receive audio through this Mac." Entitlement `com.apple.security.device.audio-input`. Hardened runtime. App Sandbox off. Sign with "Apple Development", automatic signing. The team ID is personal and is not committed: `project.yml` includes an optional, git-ignored `App/Local.xcconfig` that sets `DEVELOPMENT_TEAM`, and a committed `App/Local.xcconfig.example` shows the format with a placeholder. The controller writes the real `App/Local.xcconfig`.
 - The app opens in Off. "Open at login" and "Start monitoring when the app opens" are both off by default.
 - State is never shown by colour alone: every state has a marker shape and words (designs).
 - The radio interface is never offered as an output.
@@ -39,7 +39,8 @@
 
 **Files:**
 - Create: `App/project.yml`, `App/RadioMonitor/RadioMonitorApp.swift`, `App/RadioMonitor/Info.plist` (or generated from project.yml), `App/RadioMonitor/RadioMonitor.entitlements`, `App/RadioMonitorTests/SmokeTests.swift`
-- Modify: `.gitignore` (`App/*.xcodeproj`, `App/build/`)
+- Create: `App/Local.xcconfig.example`
+- Modify: `.gitignore` (`App/*.xcodeproj`, `App/build/`, `App/Local.xcconfig`)
 
 **Interfaces:**
 - Consumes: the local package product `RadioEngine` (added in the Phase 3 fix wave).
@@ -50,7 +51,7 @@
 
 - [ ] **Step 1:** Write `project.yml` with the Global Constraints values and a package dependency `RadioCore: path: ..` (the repo root). Generate and build. Expected: BUILD SUCCEEDED.
 - [ ] **Step 2:** `SmokeTests.swift`, test `engineTypesLink`: constructs `NRModel.defaultModel` and checks it is `.standard`. Run the tests. Expected: PASS.
-- [ ] **Step 3:** Verify signing and entitlements on the built app: `codesign -dv --entitlements - <app>` shows team <TEAM_ID>, hardened runtime, and the audio-input entitlement. `plutil -p` on the Info.plist shows `LSUIElement` and the usage string. `otool -L` on the binary lists no libfftw3 dylib. Record the output.
+- [ ] **Step 3:** Verify signing and entitlements on the built app: `codesign -dv --entitlements - <app>` shows the team from `App/Local.xcconfig`, hardened runtime, and the audio-input entitlement. `plutil -p` on the Info.plist shows `LSUIElement` and the usage string. `otool -L` on the binary lists no libfftw3 dylib. Record the output.
 - [ ] **Step 4: Commit** `feat(app): xcodegen project, menu-bar shell, signing`.
 
 ### Task 21: AppModel, the engine seam, and persistence
