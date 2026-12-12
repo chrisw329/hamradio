@@ -18,7 +18,7 @@
 - The worker thread never allocates, frees, locks or calls into FFTW planning. Engines are created and freed only on non-worker threads, and every NNR create and destroy holds one process-wide lock (FFTW's planner is not thread-safe).
 - NNR buffers are interleaved double (I = signal, Q = 0), `create_nnr(1, 0, 256, in, out, 48000, floor_db, 1)`, `in != out`.
 - Strength 0…100 maps linearly onto mask floor −10…−50 dB: `floor_db = -10 - 0.4 * strength`. Default strength 38 (−25.2 dB).
-- Model slots: Standard = 0, Premium = 1. Default model: Premium. CW slots (2, 3) are not used.
+- Model slots: Standard = 0, Premium = 1. Default model: Standard (owner, 2026-12-11; Premium is offered as "Experimental"). CW slots (2, 3) are not used.
 - Noise reduction is voice-only: the CW, AM and Raw profiles keep `nrOn: false`.
 - Delay budget with noise reduction on: `latencyMs` under 150.
 - Timing-sensitive tests (wall-clock bounds) live in suites marked `.serialized` and are run alone with `--no-parallel`; they are never part of a `--sanitize=thread` run.
