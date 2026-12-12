@@ -175,12 +175,38 @@
 - [ ] **Step 5: Run** `swift test`. Expected: all pass. Then run `swift build -c release` (the controller stops its live monitor before this task is dispatched), and `.build/release/radiodsp-cli` on `Fixtures/raw/voice-weak.wav` with `--nr premium` and with `--nr off`. Expected: both write a file, and the NR one is quieter on its first 2 s of noise.
 - [ ] **Step 6: Commit** `feat(engine): live NNR with model choice and status; CLI --nr/--strength`.
 
+### Task 19: Real-time worker thread, and block timing in the stats (added after hardware run 1)
+
+Hardware run 1 (Premium, 10.7 min) failed check 13 with 24 underruns and 2 overruns, mostly in one burst. Live, the worker spent about 44% of its time in NNR, against rtf 0.22 offline. The worker is a plain pthread at `QOS_CLASS_USER_INTERACTIVE`, which macOS is free to run slowly or on an efficiency core between bursts.
+
+**Files:**
+- Modify: `Sources/RadioAudioIO/radio_audio_io.c`, `Sources/RadioAudioIO/include/radio_audio_io.h`, `Sources/RadioEngine/AudioIO.swift` (`EngineStats`, `stats()`), `Sources/radiomonitor-cli/main.swift` (stats line)
+- Test: `Tests/RadioEngineTests/WorkerStopTests.swift` (suite `.serialized`)
+
+**Interfaces:**
+- The worker becomes a real-time thread. On the worker thread itself, at start:
+  - set the Mach time-constraint policy sized to one 256-frame block at 48 kHz (period 5.333 ms; computation about 2.5 ms; constraint the full period; preemptible);
+  - join the output device's audio workgroup (`kAudioDevicePropertyIOThreadOSWorkgroup` → `os_workgroup_join`), and leave it on the worker thread before the worker returns.
+
+  Confirm every API name and type in the macOS 26 SDK headers before using it. If no output device is involved (`raio_test_start_worker`), skip joining. A failure to set the policy or join is logged once from the control thread (`os_log`, never on the worker) and is not fatal.
+- Task 14's bounded stop, detach and poison must behave exactly as before. A hung worker never leaves the workgroup, and that is acceptable because it is leaked.
+- Block timing: the worker measures each `rdsp_chain_process` call with `mach_absolute_time`, with no allocation or locks. It keeps the max since the last read, plus a running sum and count, in atomics. `void raio_block_time_us(raio *io, int *max_us, int *mean_us);` reads both values and resets them (control thread).
+- `EngineStats` gains `blockMaxUs: Int` and `blockMeanUs: Int`. The CLI stats line appends `blockMaxUs=… blockMeanUs=…`.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `blockTimesAreReported`: `raio_test_start_worker` with a fake engine that spins for about 1 ms per block. Write 2560 frames, wait for 10 blocks. `raio_block_time_us` gives a max ≥ 900 and a mean ≥ 900, and a second read straight after gives max 0.
+  - The existing `hungWorkerStopIsBounded` and `normalWorkerStopsCleanly` still pass unchanged.
+- [ ] **Step 2: Run** `swift test --no-parallel --filter WorkerStopTests`. Expected: the new test fails.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `swift test --no-parallel --filter WorkerStopTests` and `swift test --skip WorkerStopTests --skip NNRTiming`. Expected: all pass. Do not run `radiomonitor-cli run`, and do not build release; the controller does both.
+- [ ] **Step 5: Commit** `perf(audio-io): real-time worker in the device's audio workgroup; block timing in stats`.
+
 ### Task 18: Hardware check with noise reduction on (the controller runs this, not a subagent; the radio must be on in U-D or L-D with signals present)
 
 **Files:**
 - Modify: `docs/engine-test-results.md` (new section "Phase 3 checks"), `docs/superpowers/specs/2026-12-10-radio-monitor-app-design.md` (Voice profile row: model is a global setting, default Premium, 2026-12-11), and the 2026-12-10 plan's Phase 3 outline (point to this plan) and Task 12 watchdog text (parked: describe the input/output/worker watchdog actually built).
 
-- [ ] **Step 1:** `swift build -c release`, then run `.build/release/radiomonitor-cli run --profile voice --nr premium` on the live radio.
+- [ ] **Step 1 (after Task 19):** `swift build -c release`, then run `.build/release/radiomonitor-cli run --profile voice --nr premium` on the live radio.
   - **Check 12:** `latencyMs` < 150.
   - **Check 13:** over 10 minutes, `underruns` grows by at most 1 and `overruns` by at most 1.
   - **Check 14:** `ps -o %cpu` for the process is < 40.
