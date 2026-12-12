@@ -57,9 +57,9 @@ Notes: latencyMs 27 (183 lines) or 32 (68 lines) across the 42 minutes; no trend
 
 ## 9. While monitoring with `--output default`, change the Mac's sound output in System Settings: audio moves to the new output within 2 s.
 
-Result: 
+Result: PASS
 
-Notes: 
+Notes: Owner switched System Settings output from External Headphones to Mac mini Speakers and back. Each switch logged starting → running; owner heard audio move and come back. Afterwards: latencyMs 27, overruns 0, underruns 1.
 
 ## 10. While monitoring, change the Digirig to 44.1 kHz in Audio MIDI Setup: the engine recovers to 48 kHz or shows a failure; audio is never at the wrong pitch.
 
