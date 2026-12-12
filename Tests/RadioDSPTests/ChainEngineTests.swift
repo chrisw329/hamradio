@@ -256,15 +256,51 @@ private final class Gate: Sendable {
         rdsp_chain_destroy(c)
         #expect(sa.pointee.destroyCalls == 1)
 
-        // Re-offered and still pending when the chain is destroyed: freed once.
-        let s2 = newFakeState()
-        defer { freeFakeState(s2) }
-        let c2 = makeChain { $0.nr_on = 1 }
-        let e2 = newFakeEngine(s2)
-        install(c2, e2)
-        #expect(rdsp_chain_offer_nr_engine(c2, e2) == nil)
-        rdsp_chain_destroy(c2)
-        #expect(s2.pointee.destroyCalls == 1)
+        // The worker-side guard: the installed engine can still reach the pending
+        // slot by displacing a newer offer. The worker ignores it, and destroy
+        // with it still pending frees it once.
+        for processFirst in [true, false] {
+            let s2 = newFakeState(), sf = newFakeState()
+            defer { freeFakeState(s2); freeFakeState(sf) }
+            let c2 = makeChain { $0.nr_on = 1 }
+            let e2 = newFakeEngine(s2)
+            install(c2, e2)
+            #expect(rdsp_chain_offer_nr_engine(c2, newFakeEngine(sf)) == nil)
+            let displaced = rdsp_chain_offer_nr_engine(c2, e2)
+            #expect(displaced != nil && displaced != e2)
+            rdsp_nr_engine_free(displaced)
+            #expect(sf.pointee.destroyCalls == 1)
+            if processFirst {
+                oneBlock(c2)
+                #expect(rdsp_chain_take_retired_nr_engine(c2) == nil)
+                #expect(s2.pointee.processCalls == 2)
+                #expect(s2.pointee.resetCalls == 1)
+            }
+            rdsp_chain_destroy(c2)
+            #expect(s2.pointee.destroyCalls == 1)
+        }
+    }
+
+    @Test func reofferThenOfferDoesNotDisplaceInstalled() {
+        let sa = newFakeState(), sb = newFakeState()
+        defer { freeFakeState(sa); freeFakeState(sb) }
+        let c = makeChain { $0.nr_on = 1 }
+        let a = newFakeEngine(sa), b = newFakeEngine(sb)
+
+        install(c, a)
+        #expect(rdsp_chain_offer_nr_engine(c, a) == nil)
+        #expect(rdsp_chain_offer_nr_engine(c, b) == nil)        // nothing displaced: a was never pending again
+        oneBlock(c)
+        #expect(sb.pointee.processCalls == 1)                   // b installed
+        let retired = rdsp_chain_take_retired_nr_engine(c)
+        #expect(retired == a)
+        #expect(sa.pointee.destroyCalls == 0)
+        rdsp_nr_engine_free(retired)
+        #expect(sa.pointee.destroyCalls == 1)
+
+        rdsp_chain_destroy(c)
+        #expect(sa.pointee.destroyCalls == 1)
+        #expect(sb.pointee.destroyCalls == 1)
     }
 
     @Test func rapidOffersFreeEveryEngineOnce() {

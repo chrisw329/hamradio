@@ -113,7 +113,8 @@ void rdsp_chain_set_params(rdsp_chain *c, const rdsp_params *p);
    worker; e must not be NULL. Puts e in the pending slot and returns the
    engine it displaced there (offered earlier, never taken by the worker;
    the caller frees it), or NULL. To remove noise reduction, offer an engine
-   whose process is NULL. Offering the installed engine again is a no-op.
+   whose process is NULL. Offering the engine you last offered again is a
+   no-op and returns NULL.
    At the start of a block, if an engine is pending and the retired slot is
    empty, the worker installs it; the engine it replaces runs that block
    (for the crossfade) and then moves to the retired slot.

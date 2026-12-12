@@ -73,6 +73,7 @@ struct rdsp_chain {
     _Atomic(rdsp_nr_engine *) pending;   /* offered, not yet taken by the worker */
     _Atomic(rdsp_nr_engine *) retired;   /* swapped out by the worker, not yet taken */
     atomic_bool reset_req;               /* rdsp_chain_reset_audio */
+    rdsp_nr_engine *last_offered;        /* control thread only (offer); never the worker */
 
     /* Worker-only state below. */
     rdsp_params cur;         /* sanitised active params */
@@ -234,7 +235,7 @@ void rdsp_chain_destroy(rdsp_chain *c)
 {
     if (!c) return;
     rdsp_nr_engine *p = atomic_load(&c->pending);
-    if (p != c->nr) rdsp_nr_engine_free(p);    /* the installed engine offered again */
+    if (p != c->nr) rdsp_nr_engine_free(p);    /* second line of defence: installed engine pending again */
     rdsp_nr_engine_free(atomic_load(&c->retired));
     rdsp_nr_engine_free(c->nr);
     free(c->delay);
@@ -254,8 +255,14 @@ void rdsp_chain_set_params(rdsp_chain *c, const rdsp_params *p)
     atomic_fetch_or(&c->free_mask, 1u << (old & SLOT_MASK));
 }
 
+/* Re-offering the last offered engine is a no-op, so the caller can never get
+   back as "displaced" an engine that is installed. last_offered is never
+   freed while the chain lives (an engine is displaced or retired only by a
+   later offer), so the pointer comparison cannot match a reused address. */
 rdsp_nr_engine *rdsp_chain_offer_nr_engine(rdsp_chain *c, rdsp_nr_engine *e)
 {
+    if (e == c->last_offered) return NULL;
+    c->last_offered = e;
     return atomic_exchange(&c->pending, e);
 }
 
@@ -295,7 +302,7 @@ static rdsp_nr_engine *take_offer(rdsp_chain *c, int *swapped)
     if (!atomic_load_explicit(&c->pending, memory_order_relaxed)) return NULL;
     if (atomic_load(&c->retired)) return NULL;          /* previous one not collected yet */
     rdsp_nr_engine *e = atomic_exchange(&c->pending, NULL);
-    if (e == c->nr) return NULL;                        /* re-offer of the installed engine */
+    if (e == c->nr) return NULL;                        /* re-offer of the installed engine (second line of defence) */
 
     rdsp_nr_engine *outgoing = c->nr;
     c->nr = e;
