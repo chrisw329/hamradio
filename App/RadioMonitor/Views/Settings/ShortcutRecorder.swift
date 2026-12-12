@@ -5,29 +5,22 @@ import SwiftUI
 extension Shortcut {
     /// What a key press does to a recorder that is listening.
     enum Recording: Equatable {
-        /// A usable shortcut: recording ends with it.
+        /// A usable shortcut (the recorder still asks the model about macOS's own).
         case record(Shortcut)
-        /// The key had neither ⌃ nor ⌥ nor ⌘: recording goes on and says so.
-        case needsModifier
-        /// ⌘ or ⇧⌘ alone: it would take an app shortcut like ⌘W from every app. Recording goes
-        /// on and says so.
-        case commandOnly
+        /// Refused: recording goes on and says why.
+        case refused(ShortcutProblem)
         /// Esc: recording ends with no change.
         case cancel
 
         /// What the recorder says after a refused press; nil for the others.
         var message: String? {
-            switch self {
-            case .needsModifier: "Use ⌃ or ⌥, with ⇧ or ⌘ if you like. Esc cancels."
-            case .commandOnly: "Add ⌃ or ⌥: shortcuts like ⌘W belong to other apps."
-            case .record, .cancel: nil
-            }
+            if case .refused(let problem) = self { return problem.message }
+            return nil
         }
     }
 
-    /// The recorder's rule: Esc cancels; anything else must pass `isAllowed` (⌃ or ⌥, with ⇧
-    /// or ⌘ if you like), so ⌘ or ⇧⌘ alone is refused. Caps Lock, Fn and other flags are not
-    /// part of a shortcut.
+    /// The recorder's rule: Esc cancels; anything else must pass `isAllowed` (two of ⌃ ⌥ ⌘,
+    /// ⇧ optional). Caps Lock, Fn and other flags are not part of a shortcut.
     static func recorded(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Recording {
         if Int(keyCode) == kVK_Escape { return .cancel }
         let flags = flags.intersection(.deviceIndependentFlagsMask)
@@ -37,18 +30,20 @@ extension Shortcut {
         if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
         if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
         let shortcut = Shortcut(keyCode: UInt32(keyCode), modifiers: modifiers)
-        guard shortcut.isAllowed else { return flags.contains(.command) ? .commandOnly : .needsModifier }
+        guard shortcut.isAllowed else { return .refused(.tooFewModifiers) }
         return .record(shortcut)
     }
 }
 
-/// Click, then press a key combination with ⌃ or ⌥ (⇧ and ⌘ may be added); Esc cancels.
+/// Click, then press a key combination with at least two of ⌃, ⌥ and ⌘ (⇧ may be added); Esc cancels.
 /// Shows the shortcut as symbols ("⌃⌥⌘F"). While recording, key presses go to the recorder
 /// only. `isRecording` is the model's flag, so a press of the registered shortcut (which the
 /// recorder never sees) can end recording from the model's side.
 struct ShortcutRecorder: View {
     let shortcut: Shortcut
     @Binding var isRecording: Bool
+    /// Why the model would refuse a shortcut (macOS uses it), nil if not.
+    let problem: (Shortcut) -> ShortcutProblem?
     let onRecord: (Shortcut) -> Void
 
     /// The last refused press, for the hint.
@@ -109,6 +104,10 @@ struct ShortcutRecorder: View {
     private func handle(_ event: NSEvent) {
         switch Shortcut.recorded(keyCode: event.keyCode, flags: event.modifierFlags) {
         case .record(let new):
+            if let problem = problem(new) {
+                refusal = .refused(problem)
+                return
+            }
             stop()
             onRecord(new)
         case .cancel:

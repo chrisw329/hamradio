@@ -32,12 +32,19 @@ struct GeneralTab: View {
                     ShortcutRecorder(shortcut: model.settings.bypassShortcut,
                                      isRecording: Binding(get: { model.isRecordingShortcut },
                                                           set: { model.setRecordingShortcut($0) }),
+                                     problem: { model.shortcutProblem($0) },
                                      onRecord: { model.setBypassShortcut($0) })
                 }
                 if let error = model.shortcutError {
                     Text(error)
                         .font(SettingsStyle.note)
                         .foregroundStyle(PanelStyle.attention)
+                }
+                if model.shortcutClashesWithMacOS {
+                    Text(ShortcutProblem.launchWarning)
+                        .font(SettingsStyle.note)
+                        .foregroundStyle(PanelStyle.attention)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Text("Works while monitoring is on. Press it in any app for unfiltered audio, press "
                      + "again for filtered.")

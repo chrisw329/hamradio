@@ -21,7 +21,8 @@ struct RadioMonitorApp: App {
                              deviceList: catalog, loginItem: SystemLoginItem(), hotKey: CarbonHotKeyRegistrar(),
                              inputVolume: catalog, showsFirstRun: true,
                              // Coalesces slider drags; a waiting save is written when the app quits.
-                             saveScheduler: DebouncedSave(delay: .milliseconds(300)))
+                             saveScheduler: DebouncedSave(delay: .milliseconds(300)),
+                             systemShortcuts: SystemShortcuts())
         model.registerBypassShortcut()
         _model = State(initialValue: model)
     }

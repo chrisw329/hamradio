@@ -6,7 +6,7 @@ import Testing
 
 /// Writes each Settings tab to a PNG when SETTINGS_RENDER_DIR is set (pass
 /// TEST_RUNNER_SETTINGS_RENDER_DIR to xcodebuild), in light mode (`<tab>.png`) and dark mode
-/// (`<tab>-dark.png`). General shows its two error notes. For looking at, not asserting.
+/// (`<tab>-dark.png`). General shows its three notes. For looking at, not asserting.
 @MainActor
 struct SettingsRenderTests {
     @Test func renderSettingsForInspection() throws {
@@ -28,14 +28,16 @@ struct SettingsRenderTests {
         }
     }
 
-    /// A model whose login item awaits approval and whose shortcut is taken: both notes show.
+    /// A model whose login item awaits approval and whose shortcut is taken and
+    /// also used by macOS: all three notes show.
     private func generalWithNotes(_ defaults: UserDefaults) -> AppModel {
         let login = FakeLoginItem()
         login.status = .requiresApproval
         let hotKey = FakeHotKey()
         hotKey.taken = [.defaultBypass]
         let model = AppModel(engine: FakeEngine(), store: SettingsStore(defaults: defaults),
-                             deviceList: PreviewDevices(), loginItem: login, hotKey: hotKey)
+                             deviceList: PreviewDevices(), loginItem: login, hotKey: hotKey,
+                             systemShortcuts: FakeSystemShortcuts(enabled: [.defaultBypass]))
         model.registerBypassShortcut()
         return model
     }

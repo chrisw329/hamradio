@@ -43,13 +43,21 @@ final class FakeHotKey: HotKeyRegistering {
     func press() { handler?() }
 }
 
+/// Stands in for macOS's own shortcuts: tests never call the real `CopySymbolicHotKeys`.
+struct FakeSystemShortcuts: SystemShortcutsProviding {
+    var enabled: Set<Shortcut> = []
+    func enabledSystemShortcuts() -> Set<Shortcut> { enabled }
+}
+
 @MainActor
 struct ShortcutTests {
     private let ctrlOptCmdG = Shortcut(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(controlKey | optionKey | cmdKey))
 
-    private func makeModel(_ defaults: UserDefaults, hotKey: FakeHotKey) -> (AppModel, FakeEngine) {
+    private func makeModel(_ defaults: UserDefaults, hotKey: FakeHotKey,
+                           system: SystemShortcutsProviding = FakeSystemShortcuts()) -> (AppModel, FakeEngine) {
         let engine = FakeEngine()
-        let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults), hotKey: hotKey)
+        let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults), hotKey: hotKey,
+                             systemShortcuts: system)
         model.registerBypassShortcut()
         return (model, engine)
     }
@@ -160,36 +168,28 @@ struct ShortcutTests {
         #expect(Shortcut(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey)).displayString == "⌃←")
     }
 
-    @Test func recorderNeedsAModifierAndEscCancels() {
+    @Test func recorderNeedsTwoModifiersAndEscCancels() {
         let f = UInt16(kVK_ANSI_F)
+        let tooFew = Shortcut.Recording.refused(.tooFewModifiers)
         #expect(Shortcut.recorded(keyCode: f, flags: [.control, .option, .command]) == .record(.defaultBypass))
-        #expect(Shortcut.recorded(keyCode: f, flags: [.shift, .control])
-                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(shiftKey | controlKey))))
-        #expect(Shortcut.recorded(keyCode: f, flags: []) == .needsModifier)
-        #expect(Shortcut.recorded(keyCode: f, flags: [.shift]) == .needsModifier)
+        #expect(Shortcut.recorded(keyCode: f, flags: [.shift, .control, .option])
+                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(shiftKey | controlKey | optionKey))))
+        #expect(Shortcut.recorded(keyCode: f, flags: []) == tooFew)
+        #expect(Shortcut.recorded(keyCode: f, flags: [.shift]) == tooFew)
+        #expect(Shortcut.recorded(keyCode: f, flags: [.shift, .control]) == tooFew)
         #expect(Shortcut.recorded(keyCode: UInt16(kVK_Escape), flags: []) == .cancel)
         #expect(Shortcut.recorded(keyCode: UInt16(kVK_Escape), flags: [.command]) == .cancel)
-        // Caps Lock, Fn and the like are not part of a shortcut.
-        #expect(Shortcut.recorded(keyCode: f, flags: [.option, .capsLock, .function])
-                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey))))
-    }
-
-    /// ⌘ alone (or ⇧⌘) would take an app shortcut like ⌘W from every app: ⌃ or ⌥ is required.
-    @Test func commandOnlyIsRefused() {
-        let w = UInt16(kVK_ANSI_W), q = UInt16(kVK_ANSI_Q), f = UInt16(kVK_ANSI_F)
-        #expect(Shortcut.recorded(keyCode: w, flags: [.command]) == .commandOnly)
-        #expect(Shortcut.recorded(keyCode: q, flags: [.shift, .command]) == .commandOnly)
-        #expect(Shortcut.recorded(keyCode: w, flags: [.control, .command])
-                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(controlKey | cmdKey))))
-        #expect(Shortcut.recorded(keyCode: f, flags: [.option, .command])
+        // Caps Lock, Fn and the like are not part of a shortcut, and do not count.
+        #expect(Shortcut.recorded(keyCode: f, flags: [.option, .capsLock, .function]) == tooFew)
+        #expect(Shortcut.recorded(keyCode: f, flags: [.option, .command, .capsLock, .function])
                 == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(optionKey | cmdKey))))
-        #expect(Shortcut.recorded(keyCode: f, flags: [.control, .option])
-                == .record(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(controlKey | optionKey))))
-        #expect(Shortcut.Recording.commandOnly.message
-                == "Add ⌃ or ⌥: shortcuts like ⌘W belong to other apps.")
+        #expect(Shortcut.Recording.refused(.tooFewModifiers).message
+                == "Use at least two of ⌃, ⌥ and ⌘: shorter shortcuts belong to other apps or to typing.")
+        #expect(Shortcut.Recording.refused(.usedByMacOS).message
+                == "macOS already uses this shortcut (System Settings → Keyboard → Keyboard Shortcuts).")
     }
 
-    /// The model keeps the rule too, not only the recorder: a shortcut without ⌃ or ⌥ is never
+    /// The model keeps the rule too, not only the recorder: a shortcut with fewer than two modifiers is never
     /// registered or saved, whoever asks.
     @Test func commandOnlyRefusedByModel() {
         withDefaults { defaults, _ in
@@ -208,12 +208,12 @@ struct ShortcutTests {
         }
     }
 
-    /// A stored shortcut without ⌃ or ⌥ (hand-edited, or from a build without the rule) is
-    /// replaced by ⌃⌥⌘F at launch, and that is saved.
-    @Test func disallowedStoredShortcutFallsBackAtLaunch() {
+    /// A stored shortcut with fewer than two of ⌃ ⌥ ⌘ (hand-edited, or from a build without the
+    /// rule) is replaced by ⌃⌥⌘F at launch, and that is saved.
+    @Test func launchReplacesOneModifierShortcut() {
         withDefaults { defaults, _ in
             var s = AppSettings()
-            s.bypassShortcut = Shortcut(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(cmdKey))
+            s.bypassShortcut = Shortcut(keyCode: UInt32(kVK_ANSI_E), modifiers: UInt32(optionKey))
             SettingsStore(defaults: defaults).save(s)
             let hotKey = FakeHotKey()
             let (model, _) = makeModel(defaults, hotKey: hotKey)
@@ -224,16 +224,96 @@ struct ShortcutTests {
         }
     }
 
-    /// One rule for the recorder and the model: ⌃ or ⌥ is required, ⇧ and ⌘ may be added.
-    @Test func isAllowedNeedsControlOrOption() {
-        let f = UInt32(kVK_ANSI_F)
+    /// One rule for the recorder and the model: at least two of ⌃ ⌥ ⌘; ⇧ never counts.
+    @Test func twoModifierRule() {
+        let c = controlKey, o = optionKey, m = cmdKey, sh = shiftKey
+        let allowed: [Int] = [c | o, c | m, o | m, c | o | m, sh | c | o, sh | c | o | m]
+        let refused: [Int] = [m, sh | m, o, sh | o, c, sh | c, sh, 0]
+        for mods in allowed {
+            #expect(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(mods)).isAllowed, "\(mods)")
+        }
+        for mods in refused {
+            #expect(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(mods)).isAllowed == false, "\(mods)")
+        }
         #expect(Shortcut.defaultBypass.isAllowed)
-        #expect(Shortcut(keyCode: f, modifiers: UInt32(controlKey)).isAllowed)
-        #expect(Shortcut(keyCode: f, modifiers: UInt32(optionKey | shiftKey)).isAllowed)
-        #expect(Shortcut(keyCode: f, modifiers: UInt32(cmdKey)).isAllowed == false)
-        #expect(Shortcut(keyCode: f, modifiers: UInt32(shiftKey | cmdKey)).isAllowed == false)
-        #expect(Shortcut(keyCode: f, modifiers: UInt32(shiftKey)).isAllowed == false)
-        #expect(Shortcut(keyCode: f, modifiers: 0).isAllowed == false)
+    }
+
+    @Test func systemShortcutRefusedByModel() {
+        withDefaults { defaults, _ in
+            let hotKey = FakeHotKey()
+            let clash = Shortcut(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(controlKey | optionKey | cmdKey))
+            let (model, _) = makeModel(defaults, hotKey: hotKey, system: FakeSystemShortcuts(enabled: [clash]))
+            #expect(model.shortcutProblem(clash) == .usedByMacOS)
+            #expect(model.shortcutProblem(Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: UInt32(cmdKey)))
+                    == .tooFewModifiers)
+            #expect(model.shortcutProblem(.defaultBypass) == nil)
+            model.setBypassShortcut(clash)
+            #expect(hotKey.attempts.contains(clash) == false)
+            #expect(model.settings.bypassShortcut == .defaultBypass)
+            #expect(SettingsStore(defaults: defaults).load().bypassShortcut == .defaultBypass)
+        }
+    }
+
+    /// Only enabled entries count, so a turned-off system shortcut is free to use.
+    @Test func disabledSystemShortcutAllowed() {
+        withDefaults { defaults, _ in
+            let free = Shortcut(keyCode: UInt32(kVK_ANSI_G), modifiers: UInt32(controlKey | optionKey | cmdKey))
+            let entries: [[String: Any]] = [
+                [kHISymbolicHotKeyCode as String: Int(free.keyCode),
+                 kHISymbolicHotKeyModifiers as String: Int(free.modifiers),
+                 kHISymbolicHotKeyEnabled as String: false],
+            ]
+            let system = FakeSystemShortcuts(enabled: SystemShortcuts.shortcuts(from: entries))
+            let (model, _) = makeModel(defaults, hotKey: FakeHotKey(), system: system)
+            #expect(model.shortcutProblem(free) == nil)
+            model.setBypassShortcut(free)
+            #expect(model.settings.bypassShortcut == free)
+        }
+    }
+
+    /// The pure mapping behind `SystemShortcuts`: enabled entries only, ⌃⌥⇧⌘ bits only, no
+    /// "no key" entries, and malformed ones skipped.
+    @Test func systemShortcutMapping() {
+        func entry(_ code: Int, _ mods: Int, enabled: Bool) -> [String: Any] {
+            [kHISymbolicHotKeyCode as String: code, kHISymbolicHotKeyModifiers as String: mods,
+             kHISymbolicHotKeyEnabled as String: enabled]
+        }
+        let result = SystemShortcuts.shortcuts(from: [
+            entry(kVK_Space, cmdKey, enabled: true),                              // Spotlight
+            entry(kVK_ANSI_F, controlKey | optionKey, enabled: false),          // off
+            entry(kVK_LeftArrow, controlKey | 0x20000, enabled: true),           // non-modifier bit
+            entry(0xFFFF, 0, enabled: true),                                     // no key
+            [kHISymbolicHotKeyEnabled as String: true],                          // malformed
+        ])
+        #expect(result == [Shortcut(keyCode: UInt32(kVK_Space), modifiers: UInt32(cmdKey)),
+                           Shortcut(keyCode: UInt32(kVK_LeftArrow), modifiers: UInt32(controlKey))])
+    }
+
+    /// A failed `CopySymbolicHotKeys` is a provider that reports nothing: nothing is refused.
+    @Test func systemShortcutFailureFailsOpen() {
+        withDefaults { defaults, _ in
+            let (model, _) = makeModel(defaults, hotKey: FakeHotKey(), system: NoSystemShortcuts())
+            #expect(model.shortcutProblem(ctrlOptCmdG) == nil)
+            #expect(model.shortcutClashesWithMacOS == false)
+        }
+    }
+
+    /// A stored shortcut macOS also uses is kept and registered, with a warning; choosing
+    /// another clears it.
+    @Test func launchKeepsSystemClashButWarns() {
+        withDefaults { defaults, _ in
+            var s = AppSettings()
+            s.bypassShortcut = ctrlOptCmdG
+            SettingsStore(defaults: defaults).save(s)
+            let hotKey = FakeHotKey()
+            let (model, _) = makeModel(defaults, hotKey: hotKey,
+                                       system: FakeSystemShortcuts(enabled: [ctrlOptCmdG]))
+            #expect(model.settings.bypassShortcut == ctrlOptCmdG)
+            #expect(hotKey.current == ctrlOptCmdG)
+            #expect(model.shortcutClashesWithMacOS)
+            model.setBypassShortcut(.defaultBypass)
+            #expect(model.shortcutClashesWithMacOS == false)
+        }
     }
 
     /// Pressing the registered shortcut while the recorder listens ends recording with no

@@ -67,6 +67,14 @@ final class AppModel {
     /// When settings changes are written. Immediate unless the app passes a debounced one.
     @ObservationIgnored private let saveScheduler: SaveScheduling
 
+    /// What macOS itself uses for keyboard shortcuts; the bypass shortcut may not clash.
+    @ObservationIgnored private let systemShortcuts: SystemShortcutsProviding
+
+    /// The stored shortcut matched an enabled macOS shortcut at launch (the owner chose it, or
+    /// the system one was turned on later). Settings warns under the recorder; cleared when a
+    /// new shortcut is set.
+    private(set) var shortcutClashesWithMacOS = false
+
     /// The first-run explanation is on screen: the owner turned monitoring on for the first
     /// time. Nothing has started and macOS has not been asked yet.
     private(set) var showsFirstRunExplanation = false
@@ -94,7 +102,9 @@ final class AppModel {
     init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices(),
          loginItem: LoginItemControlling? = nil, hotKey: HotKeyRegistering? = nil,
          inputVolume: InputVolumeControlling? = nil, showsFirstRun: Bool = false,
-         saveScheduler: SaveScheduling = ImmediateSave()) {
+         saveScheduler: SaveScheduling = ImmediateSave(),
+         systemShortcuts: SystemShortcutsProviding = NoSystemShortcuts()) {
+        self.systemShortcuts = systemShortcuts
         self.inputVolume = inputVolume
         self.showsFirstRun = showsFirstRun
         self.saveScheduler = saveScheduler
@@ -119,13 +129,15 @@ final class AppModel {
             }
         }
         // The shortcut rule holds for stored settings too (hand-edited, or from an older build):
-        // one without ⌃ or ⌥ is replaced by the default before anything registers it.
+        // one with fewer than two of ⌃ ⌥ ⌘ is replaced by the default before anything registers it.
         var replacedShortcut = false
         if !loaded.bypassShortcut.isAllowed {
             loaded.bypassShortcut = .defaultBypass
             replacedShortcut = true
         }
         if syncedLoginItem || replacedShortcut { store.save(loaded) }
+        // One that macOS also uses is kept (the owner chose it) but flagged.
+        shortcutClashesWithMacOS = systemShortcuts.enabledSystemShortcuts().contains(loaded.bypassShortcut)
         settings = loaded
         state = engine.state
         nrStatus = engine.nrStatus
@@ -257,12 +269,21 @@ final class AppModel {
         _ = register(settings.bypassShortcut)
     }
 
-    /// Changes the bypass shortcut. One without ⌃ or ⌥ (`Shortcut.isAllowed`) is refused with
-    /// no change, whoever asks. The new one is registered before the old one is released; if it
-    /// cannot be registered, the old one stays (registered and saved) and `shortcutError` says why.
+    /// Why a shortcut cannot be the bypass shortcut, nil if it can. The recorder and
+    /// `setBypassShortcut` share this check.
+    func shortcutProblem(_ shortcut: Shortcut) -> ShortcutProblem? {
+        if !shortcut.isAllowed { return .tooFewModifiers }
+        if systemShortcuts.enabledSystemShortcuts().contains(shortcut) { return .usedByMacOS }
+        return nil
+    }
+
+    /// Changes the bypass shortcut. One with `shortcutProblem` is refused with no change,
+    /// whoever asks. The new one is registered before the old one is released; if it cannot be
+    /// registered, the old one stays (registered and saved) and `shortcutError` says why.
     func setBypassShortcut(_ shortcut: Shortcut) {
-        guard shortcut.isAllowed, register(shortcut) else { return }
+        guard shortcutProblem(shortcut) == nil, register(shortcut) else { return }
         settings.bypassShortcut = shortcut
+        shortcutClashesWithMacOS = false
     }
 
     /// The recorder started or stopped listening.
