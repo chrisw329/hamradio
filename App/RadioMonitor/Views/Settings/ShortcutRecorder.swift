@@ -25,20 +25,20 @@ extension Shortcut {
         }
     }
 
-    /// The recorder's rule: Esc cancels; anything else needs ⌃ or ⌥ (⇧ and ⌘ may be added), so
-    /// ⌘ or ⇧⌘ alone is refused. Caps Lock, Fn and other flags are not part of a shortcut.
+    /// The recorder's rule: Esc cancels; anything else must pass `isAllowed` (⌃ or ⌥, with ⇧
+    /// or ⌘ if you like), so ⌘ or ⇧⌘ alone is refused. Caps Lock, Fn and other flags are not
+    /// part of a shortcut.
     static func recorded(keyCode: UInt16, flags: NSEvent.ModifierFlags) -> Recording {
         if Int(keyCode) == kVK_Escape { return .cancel }
         let flags = flags.intersection(.deviceIndependentFlagsMask)
-        guard !flags.isDisjoint(with: [.control, .option]) else {
-            return flags.contains(.command) ? .commandOnly : .needsModifier
-        }
         var modifiers: UInt32 = 0
         if flags.contains(.control) { modifiers |= UInt32(controlKey) }
         if flags.contains(.option) { modifiers |= UInt32(optionKey) }
         if flags.contains(.shift) { modifiers |= UInt32(shiftKey) }
         if flags.contains(.command) { modifiers |= UInt32(cmdKey) }
-        return .record(Shortcut(keyCode: UInt32(keyCode), modifiers: modifiers))
+        let shortcut = Shortcut(keyCode: UInt32(keyCode), modifiers: modifiers)
+        guard shortcut.isAllowed else { return flags.contains(.command) ? .commandOnly : .needsModifier }
+        return .record(shortcut)
     }
 }
 

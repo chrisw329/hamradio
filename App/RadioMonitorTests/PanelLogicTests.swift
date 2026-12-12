@@ -6,11 +6,14 @@ import RadioEngine
 /// A device list the tests control.
 final class FakeDeviceList: DeviceListing {
     var list: [AudioDevice] = []
+    /// The Mac's sound output, by UID.
+    var defaultOutput: String?
     private(set) var reads = 0
     func devices() -> [AudioDevice] {
         reads += 1
         return list
     }
+    func defaultOutputUID() -> String? { defaultOutput }
 }
 
 @MainActor
@@ -95,7 +98,7 @@ struct PanelLogicTests {
             #expect(engine.lastParams?.compare == 0)
 
             // The shortcut has bypass on: a hold leaves it on after release.
-            model.bypass = true
+            model.toggleBypass()
             model.beginHoldToCompare()
             #expect(model.bypass)
             model.endHoldToCompare()
@@ -234,6 +237,41 @@ struct PanelLogicTests {
             engine.onStateChange?(.outputUnavailable)
             #expect(model.statusLine.detail.hasPrefix("External Headphones isn’t connected."))
             #expect(model.statusLine.action == .chooseOutput)
+        }
+    }
+
+    /// Following the Mac, and macOS made the radio interface its sound output (it often does on
+    /// replug): the engine refuses it, and the panel says why and how to fix it.
+    @Test func outputUnavailableExplainsRadioAsMacOutput() {
+        withDefaults { defaults, _ in
+            let list = FakeDeviceList()
+            list.list = [
+                AudioDevice(id: 1, uid: "radio", name: "USB PnP Sound Device", manufacturer: "C-Media Electronics Inc.",
+                            inputChannels: 1, outputChannels: 2, sampleRate: 48_000),
+                AudioDevice(id: 2, uid: "hp", name: "External Headphones", manufacturer: "Apple Inc.",
+                            inputChannels: 0, outputChannels: 2, sampleRate: 48_000),
+            ]
+            list.defaultOutput = "radio"
+            let engine = FakeEngine()
+            let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults), deviceList: list)
+            model.setOn(true)
+            engine.onStateChange?(.outputUnavailable)
+            model.refreshDevices()
+            let radioText = "The Mac's sound output is set to the radio interface, whose outputs carry the radio's transmit audio. Choose another output in System Settings → Sound, or pin one here."
+            #expect(model.statusLine.detail == radioText)
+            #expect(model.statusLine.action == .chooseOutput)
+
+            // The Mac's output is not the radio interface: the general text.
+            list.defaultOutput = "hp"
+            model.refreshDevices()
+            #expect(model.statusLine.detail
+                    == "The chosen output isn’t connected. Radio Monitor won’t switch to another output by itself.")
+
+            // A pinned output that is missing names that device, whatever the Mac's output is.
+            list.defaultOutput = "radio"
+            model.setOutput(.device(DeviceRef(uid: "spk", name: "Mac mini Speakers", manufacturer: "Apple Inc.")))
+            model.refreshDevices()
+            #expect(model.statusLine.detail.hasPrefix("Mac mini Speakers isn’t connected."))
         }
     }
 }

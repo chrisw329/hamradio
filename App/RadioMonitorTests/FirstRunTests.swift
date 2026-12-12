@@ -21,6 +21,7 @@ private struct OneRadio: DeviceListing {
         [AudioDevice(id: 7, uid: "", name: "USB PnP Sound Device", manufacturer: "C-Media Electronics Inc.",
                      inputChannels: 1, outputChannels: 2, sampleRate: 48_000)]
     }
+    func defaultOutputUID() -> String? { nil }
 }
 
 @MainActor

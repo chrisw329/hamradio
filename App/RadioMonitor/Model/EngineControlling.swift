@@ -11,6 +11,9 @@ protocol EngineControlling: AnyObject {
     var nrModel: NRModel { get set }
     var nrStatus: NRStatus { get }
     var onNRStatusChange: ((NRStatus) -> Void)? { get set }
+    /// False once a hung worker has poisoned the engine: nothing can restart it, so the panel
+    /// offers no "Try now" and `AppModel.retry()` does nothing.
+    var canRetry: Bool { get }
 
     func start()
     func stop()

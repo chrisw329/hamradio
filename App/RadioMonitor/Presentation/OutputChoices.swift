@@ -8,17 +8,25 @@ struct OutputMenuItem: Identifiable, Equatable {
     var choice: OutputChoice
 }
 
-/// "Follow the Mac's sound output" first, then every device with output channels except the
-/// radio interface. The radio interface is never offered as an output: it is matched by UID,
-/// and by name when the saved input has no UID or its UID matches no device (the UID changes
-/// with the USB port).
-func outputChoices(devices: [AudioDevice], inputUID: String?, inputName: String? = nil) -> [OutputMenuItem] {
+/// Whether `device` is the radio interface, whose outputs carry the radio's transmit audio. That
+/// is the selected input, matched by UID, and by name when the saved input has no UID or its UID
+/// matches no device (the UID changes with the USB port). Whatever the selection, any device
+/// with the shipped default input's name and manufacturer (the Digirig) is the radio interface
+/// too.
+func isRadioInterface(_ device: AudioDevice, devices: [AudioDevice], inputUID: String?, inputName: String?) -> Bool {
+    let digirig = AppSettings.defaultInput
+    if device.name == digirig.name && device.manufacturer == digirig.manufacturer { return true }
     let uid = inputUID ?? ""
     let name = inputName ?? ""
-    let uidFound = !uid.isEmpty && devices.contains { $0.uid == uid }
+    if !uid.isEmpty && devices.contains(where: { $0.uid == uid }) { return device.uid == uid }
+    return !name.isEmpty && device.name == name
+}
+
+/// "Follow the Mac's sound output" first, then every device with output channels except the
+/// radio interface (`isRadioInterface`), which is never offered as an output.
+func outputChoices(devices: [AudioDevice], inputUID: String?, inputName: String? = nil) -> [OutputMenuItem] {
     func isRadio(_ d: AudioDevice) -> Bool {
-        if uidFound { return d.uid == uid }
-        return !name.isEmpty && d.name == name
+        isRadioInterface(d, devices: devices, inputUID: inputUID, inputName: inputName)
     }
     let follow = OutputMenuItem(id: "system", title: "Follow the Mac's sound output", choice: .systemDefault)
     let outputs = devices.filter { $0.outputChannels > 0 && !isRadio($0) }.map { d in

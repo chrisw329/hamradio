@@ -15,6 +15,8 @@ final class FakeEngine: EngineControlling {
     var nrModel: NRModel = .defaultModel { didSet { nrModelSets.append(nrModel) } }
     var nrStatus: NRStatus = .idle
     var onNRStatusChange: ((NRStatus) -> Void)?
+    /// False once the fake I/O is "poisoned" (a hung worker): nothing can restart.
+    var canRetry = true
 
     private(set) var calls: [Call] = []
     private(set) var pushed: [rdsp_params] = []

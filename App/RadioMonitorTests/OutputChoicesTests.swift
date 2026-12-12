@@ -42,8 +42,20 @@ struct OutputChoicesTests {
         let other = Self.device("other-uid", "USB PnP Sound Device", inputs: 1, outputs: 2)
         #expect(outputChoices(devices: [radio, other], inputUID: "radio-uid", inputName: "USB PnP Sound Device")
                 .map(\.id) == ["system", "device:other-uid"])
-        // No input chosen: every output device is offered.
-        #expect(outputChoices(devices: all, inputUID: nil).count == 4)
+    }
+
+    /// The radio interface is never an output, even when it is not the selected input: its
+    /// outputs carry the radio's transmit audio.
+    @Test func radioInterfaceNeverOfferedEvenWhenNotTheInput() {
+        let all = [radio, headphones, mic, speakers]
+        let expected = ["Follow the Mac's sound output", "External Headphones", "Mac mini Speakers"]
+        // No input chosen.
+        #expect(outputChoices(devices: all, inputUID: nil).map(\.title) == expected)
+        // Another input chosen.
+        #expect(outputChoices(devices: all, inputUID: "mic-uid", inputName: "Desk Microphone").map(\.title) == expected)
+        // Matched by name and manufacturer: another maker's device of that name is still offered.
+        let other = Self.device("other-uid", "USB PnP Sound Device", inputs: 1, outputs: 2)
+        #expect(outputChoices(devices: [radio, other], inputUID: nil).map(\.id) == ["system", "device:other-uid"])
     }
 
     @Test func outputMenuSelectsTheSavedChoice() {

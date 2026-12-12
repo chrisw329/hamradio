@@ -18,7 +18,7 @@ enum StatusMarker {
 
 /// The one button the panel offers in a state, where the person can act.
 enum StatusAction {
-    case openPrivacySettings, chooseInput, chooseOutput, retry, showDetails
+    case openPrivacySettings, chooseInput, chooseOutput, retry, retryNoiseReduction, showDetails
 
     /// The button's words (PanelStates.dc.html).
     var title: String {
@@ -27,6 +27,7 @@ enum StatusAction {
         case .chooseInput: "Choose an input…"
         case .chooseOutput: "Choose output…"
         case .retry: "Try now"
+        case .retryNoiseReduction: "Try again"
         case .showDetails: "Show details"
         }
     }
@@ -48,6 +49,8 @@ struct StatusLine: Equatable {
     var details: String? = nil
     /// A hint shown under the message (the no-audio help in the Waiting state).
     var help: String? = nil
+    /// A second, less prominent button beside `action` (the noise-reduction card's details).
+    var secondAction: StatusAction? = nil
 }
 
 /// Help for a radio that is connected but silent (shown while waiting, and on the volume warning).
@@ -93,9 +96,12 @@ func iconForm(state: EngineState, nrStatus: NRStatus, nrOn: Bool, bypass: Bool) 
 }
 
 /// `inputName` is the chosen input's name, or empty when none is chosen. `outputName` is the
-/// chosen output device's name, or empty when following the Mac's sound output.
+/// chosen output device's name, or empty when following the Mac's sound output. `outputIsRadio`:
+/// following the Mac, whose sound output is the radio interface (which the engine refuses).
+/// `canRetry` false: a hung worker poisoned the engine, so "Try now" is not offered.
 func statusLine(state: EngineState, isOn: Bool, nrStatus: NRStatus, nrOn: Bool, bypass: Bool,
-                latencyMs: Int, inputName: String, outputName: String) -> StatusLine {
+                latencyMs: Int, inputName: String, outputName: String, outputIsRadio: Bool = false,
+                canRetry: Bool = true) -> StatusLine {
     let input = inputName.isEmpty ? "the radio interface" : inputName
     let inputAtStart = inputName.isEmpty ? "The radio interface" : inputName
     switch effectiveState(state, isOn: isOn) {
@@ -114,7 +120,7 @@ func statusLine(state: EngineState, isOn: Bool, nrStatus: NRStatus, nrOn: Bool, 
             return StatusLine(
                 word: "Noise reduction unavailable",
                 detail: "The noise-reduction model failed to load. Audio is still playing with noise reduction off.",
-                marker: .triangle, action: .showDetails, details: reason)
+                marker: .triangle, action: .retryNoiseReduction, details: reason, secondAction: .showDetails)
         }
         return StatusLine(word: "Monitoring",
                           detail: monitoringDetail(nrStatus: nrStatus, nrOn: nrOn, bypass: bypass, latencyMs: latencyMs),
@@ -131,6 +137,12 @@ func statusLine(state: EngineState, isOn: Bool, nrStatus: NRStatus, nrOn: Bool, 
             detail: "The radio interface stopped sending audio. Trying again in \(seconds) s. Check the USB cable if this keeps happening.",
             marker: .triangle, action: .retry)
     case .outputUnavailable:
+        if outputName.isEmpty && outputIsRadio {
+            return StatusLine(
+                word: "Output not available",
+                detail: "The Mac's sound output is set to the radio interface, whose outputs carry the radio's transmit audio. Choose another output in System Settings → Sound, or pin one here.",
+                marker: .triangle, action: .chooseOutput)
+        }
         let output = outputName.isEmpty ? "The chosen output" : outputName
         return StatusLine(
             word: "Output not available",
@@ -142,7 +154,7 @@ func statusLine(state: EngineState, isOn: Bool, nrStatus: NRStatus, nrOn: Bool, 
             detail: "macOS hasn’t allowed Radio Monitor to use audio input, so it can’t hear the radio interface.",
             marker: .triangle, action: .openPrivacySettings)
     case .failed(let reason):
-        return StatusLine(word: "Problem", detail: reason, marker: .triangle, action: .retry)
+        return StatusLine(word: "Problem", detail: reason, marker: .triangle, action: canRetry ? .retry : nil)
     }
 }
 

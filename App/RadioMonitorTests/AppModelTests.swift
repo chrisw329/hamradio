@@ -1,3 +1,5 @@
+import AppKit
+import Carbon.HIToolbox
 import Foundation
 import Testing
 import RadioDSP
@@ -124,9 +126,9 @@ struct AppModelTests {
         withDefaults { defaults, _ in
             let (model, engine) = makeModel(defaults)
             model.setOn(true)
-            model.bypass = true
+            model.toggleBypass()
             #expect(engine.lastParams?.compare == 1)
-            model.bypass = false
+            model.toggleBypass()
             #expect(engine.lastParams?.compare == 0)
         }
     }
@@ -198,7 +200,7 @@ struct AppModelTests {
         withDefaults { defaults, _ in
             let (model, engine) = makeModel(defaults)
             model.setOn(true)
-            model.bypass = true
+            model.toggleBypass()
             model.setOn(false)
             #expect(model.bypass == false)
             #expect(engine.lastParams?.compare == 0)
@@ -226,7 +228,7 @@ struct AppModelTests {
         try withDefaults { defaults, _ in
             let (model, engine) = makeModel(defaults)
             model.setOn(true)
-            model.bypass = true
+            model.toggleBypass()
             let before = engine.calls.count
             model.retry()
             #expect(Array(engine.calls.dropFirst(before)) == [.stop, .setParams, .start])
@@ -235,6 +237,95 @@ struct AppModelTests {
             let p = try #require(engine.lastParams)
             #expect(p.compare == 1)
         }
+    }
+
+    /// A hung worker poisoned the engine: "Try now" would only flicker through Starting.
+    @Test func retryDoesNothingWhenEngineCannotRetry() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.setOn(true)
+            engine.onStateChange?(.failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor."))
+            engine.canRetry = false
+            let before = engine.calls
+            model.retry()
+            #expect(engine.calls == before)
+            #expect(model.statusLine.action == nil)
+            engine.canRetry = true
+            #expect(model.statusLine.action == .retry)
+        }
+    }
+
+    /// "Try again" on the noise-reduction card asks the engine for the same model again, which
+    /// is how the engine retries a failed load.
+    @Test func retryNoiseReductionReloadsFailedModel() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.setNRModel(.premium)
+            model.setOn(true)
+            engine.onStateChange?(.running)
+            let failed = NRStatus.failed(reason: "Noise reduction could not start", active: nil)
+            engine.nrStatus = failed
+            engine.onNRStatusChange?(failed)
+            #expect(model.statusLine.action == .retryNoiseReduction)
+            #expect(model.statusLine.secondAction == .showDetails)
+            let sets = engine.nrModelSets.count
+            model.retryNoiseReduction()
+            #expect(engine.nrModelSets.count == sets + 1)
+            #expect(engine.nrModelSets.last == .premium)
+        }
+    }
+
+    @Test func retryNoiseReductionDoesNothingUnlessFailed() {
+        withDefaults { defaults, _ in
+            let (model, engine) = makeModel(defaults)
+            model.setOn(true)
+            engine.onNRStatusChange?(.ready(.standard))
+            let sets = engine.nrModelSets.count
+            model.retryNoiseReduction()
+            #expect(engine.nrModelSets.count == sets)
+        }
+    }
+
+    /// Slider drags change settings many times a second: the saves are coalesced, and the last
+    /// value is what gets saved.
+    @Test func settingsSavesAreDebounced() {
+        withDefaults { defaults, _ in
+            let saver = DebouncedSave(delay: .seconds(3600), notificationCenter: NotificationCenter())
+            let engine = FakeEngine()
+            let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults), saveScheduler: saver)
+            model.setVolumeDb(-3)
+            model.setVolumeDb(-6)
+            model.setVolumeDb(-9)
+            #expect(engine.lastParams?.output_gain_db == -9)              // the audio follows at once
+            #expect(SettingsStore(defaults: defaults).load().volumeDb == 0)   // not saved yet
+            model.flushPendingSave()
+            #expect(SettingsStore(defaults: defaults).load().volumeDb == -9)
+        }
+    }
+
+    /// A save still waiting when the app quits is written before it goes.
+    @Test func pendingSaveIsWrittenOnTerminate() {
+        withDefaults { defaults, _ in
+            let center = NotificationCenter()
+            let saver = DebouncedSave(delay: .seconds(3600), notificationCenter: center)
+            let model = AppModel(engine: FakeEngine(), store: SettingsStore(defaults: defaults), saveScheduler: saver)
+            model.setVolumeDb(-12)
+            #expect(SettingsStore(defaults: defaults).load().volumeDb == 0)
+            center.post(name: NSApplication.willTerminateNotification, object: nil)
+            #expect(SettingsStore(defaults: defaults).load().volumeDb == -12)
+        }
+    }
+
+    @Test func debouncedSaveRunsOnlyTheLatestWorkOnce() {
+        let saver = DebouncedSave(delay: .seconds(3600), notificationCenter: NotificationCenter())
+        var ran: [Int] = []
+        saver.schedule { ran.append(1) }
+        saver.schedule { ran.append(2) }
+        #expect(ran.isEmpty)
+        saver.flush()
+        #expect(ran == [2])
+        saver.flush()                                   // nothing pending
+        #expect(ran == [2])
     }
 
     @Test func retryWhileOffDoesNothing() {
@@ -258,10 +349,10 @@ struct AppModelTests {
             engine.onNRStatusChange?(.ready(.standard))
             #expect(model.iconForm == .monitoringNROn)
             #expect(model.statusLine.detail.hasPrefix("NNR Standard · "))
-            model.bypass = true
+            model.toggleBypass()
             #expect(model.iconForm == .monitoringNROff)
             model.selectProfile(named: "CW")
-            model.bypass = false
+            model.toggleBypass()
             #expect(model.iconForm == .monitoringNROff)
             #expect(model.statusLine.detail.hasPrefix("Noise reduction off · "))
             engine.onStateChange?(.waitingForInput)
@@ -274,7 +365,7 @@ struct AppModelTests {
         withDefaults { defaults, _ in
             let (model, engine) = makeModel(defaults)
             let speakers = DeviceRef(uid: "uid-2", name: "Speakers", manufacturer: "Maker")
-            let shortcut = Shortcut(keyCode: 5, modifiers: 256)
+            let shortcut = Shortcut(keyCode: 5, modifiers: UInt32(controlKey | cmdKey))   // ⌃⌘G
             model.setInput(nil)
             model.setOutput(.device(speakers))
             model.setOpenAtLogin(true)

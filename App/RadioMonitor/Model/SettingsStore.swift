@@ -10,6 +10,11 @@ struct Shortcut: Codable, Hashable {
     /// ⌃⌥⌘F.
     static let defaultBypass = Shortcut(keyCode: UInt32(kVK_ANSI_F),
                                         modifiers: UInt32(controlKey | optionKey | cmdKey))
+
+    /// Whether this can be the global bypass shortcut: it needs ⌃ or ⌥ (⇧ and ⌘ may be added).
+    /// ⌘ or ⇧⌘ alone would take an app shortcut like ⌘W from every app. The recorder and the
+    /// model both use this rule.
+    var isAllowed: Bool { modifiers & UInt32(controlKey | optionKey) != 0 }
 }
 
 /// Everything the app remembers between launches.

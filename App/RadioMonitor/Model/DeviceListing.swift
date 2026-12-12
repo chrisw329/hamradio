@@ -4,6 +4,8 @@ import RadioEngine
 /// tests pass a fake. Views never call CoreAudio themselves.
 protocol DeviceListing {
     func devices() -> [AudioDevice]
+    /// The UID of the Mac's sound output, if there is one.
+    func defaultOutputUID() -> String?
 }
 
 extension CoreAudioDeviceCatalog: DeviceListing {}
@@ -11,4 +13,5 @@ extension CoreAudioDeviceCatalog: DeviceListing {}
 /// No devices: for models that never show a picker.
 struct NoDevices: DeviceListing {
     func devices() -> [AudioDevice] { [] }
+    func defaultOutputUID() -> String? { nil }
 }

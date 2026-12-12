@@ -19,7 +19,9 @@ struct RadioMonitorApp: App {
         let engine = Engine(catalog: catalog, permission: MicrophonePermission())
         let model = AppModel(engine: engine, store: SettingsStore(defaults: .standard),
                              deviceList: catalog, loginItem: SystemLoginItem(), hotKey: CarbonHotKeyRegistrar(),
-                             inputVolume: catalog, showsFirstRun: true)
+                             inputVolume: catalog, showsFirstRun: true,
+                             // Coalesces slider drags; a waiting save is written when the app quits.
+                             saveScheduler: DebouncedSave(delay: .milliseconds(300)))
         model.registerBypassShortcut()
         _model = State(initialValue: model)
     }

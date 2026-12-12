@@ -15,6 +15,7 @@ final class PreviewEngine: EngineControlling {
     var nrModel: NRModel = .defaultModel
     var nrStatus: NRStatus
     var onNRStatusChange: ((NRStatus) -> Void)?
+    var canRetry = true
     var peaks: (input: Float, output: Float)
     var latencyMs: Int
 
@@ -45,6 +46,10 @@ struct PreviewVolume: InputVolumeControlling {
 /// A fixed device list for previews: the design's devices.
 struct PreviewDevices: DeviceListing {
     var includeHeadphones = true
+    /// The Mac's sound output, by UID.
+    var macOutput: String? = "preview-speakers"
+
+    func defaultOutputUID() -> String? { macOutput }
 
     func devices() -> [AudioDevice] {
         let all = [
@@ -64,7 +69,7 @@ struct PreviewDevices: DeviceListing {
 
 /// The panel states the previews and renders show (PanelStates.dc.html).
 enum PanelScenario: String, CaseIterable {
-    case off, monitoring, waiting, outputUnavailable, nrProblem, cw, firstRun, lowVolume
+    case off, starting, monitoring, waiting, outputUnavailable, macOutputIsRadio, nrProblem, cw, firstRun, lowVolume
 
     /// A model in this state, monitoring on where the state needs it. Settings go to `defaults`.
     @MainActor
@@ -76,6 +81,8 @@ enum PanelScenario: String, CaseIterable {
         switch self {
         case .off, .firstRun:
             engine = PreviewEngine(state: .off, nrStatus: .idle, peaks: (0, 0), latencyMs: 0)
+        case .starting:
+            engine = PreviewEngine(state: .starting, nrStatus: .loading(.standard), peaks: (0, 0), latencyMs: 0)
         case .monitoring, .cw, .lowVolume:
             engine = PreviewEngine(state: .running, nrStatus: .ready(.standard),
                                    peaks: (peak(0.62), peak(0.48)), latencyMs: 78)
@@ -85,6 +92,10 @@ enum PanelScenario: String, CaseIterable {
             engine = PreviewEngine(state: .outputUnavailable, nrStatus: .ready(.standard),
                                    peaks: (peak(0.55), 0), latencyMs: 0)
             devices.includeHeadphones = false
+        case .macOutputIsRadio:
+            engine = PreviewEngine(state: .outputUnavailable, nrStatus: .ready(.standard),
+                                   peaks: (peak(0.55), 0), latencyMs: 0)
+            devices.macOutput = "preview-radio"
         case .nrProblem:
             engine = PreviewEngine(state: .running,
                                    nrStatus: .failed(reason: "The NNR Standard model could not be created.", active: nil),
@@ -93,8 +104,10 @@ enum PanelScenario: String, CaseIterable {
         let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults), deviceList: devices,
                              inputVolume: self == .lowVolume ? PreviewVolume(volume: 0) : nil,
                              showsFirstRun: self == .firstRun)
-        model.setOutput(.device(DeviceRef(uid: "preview-headphones", name: "External Headphones",
-                                          manufacturer: "Apple Inc.")))
+        if self != .macOutputIsRadio {          // that one follows the Mac's sound output
+            model.setOutput(.device(DeviceRef(uid: "preview-headphones", name: "External Headphones",
+                                              manufacturer: "Apple Inc.")))
+        }
         model.selectProfile(named: self == .cw ? "CW" : "Voice")
         if self == .firstRun {
             model.setOn(true)       // shows the explanation
@@ -114,7 +127,9 @@ private func previewPanel(_ scenario: PanelScenario) -> some View {
 
 #Preview("Monitoring") { previewPanel(.monitoring) }
 #Preview("Waiting for radio interface") { previewPanel(.waiting) }
+#Preview("Starting") { previewPanel(.starting) }
 #Preview("Output not available") { previewPanel(.outputUnavailable) }
+#Preview("Mac output is the radio interface") { previewPanel(.macOutputIsRadio) }
 #Preview("Noise reduction unavailable") { previewPanel(.nrProblem) }
 #Preview("CW") { previewPanel(.cw) }
 #Preview("Off") { previewPanel(.off) }

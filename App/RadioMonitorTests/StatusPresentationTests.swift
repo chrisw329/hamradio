@@ -98,7 +98,7 @@ struct StatusPresentationTests {
         #expect(line(.running, nr: .failed(reason: reason, active: nil)) == StatusLine(
             word: "Noise reduction unavailable",
             detail: "The noise-reduction model failed to load. Audio is still playing with noise reduction off.",
-            marker: .triangle, action: .showDetails, details: reason))
+            marker: .triangle, action: .retryNoiseReduction, details: reason, secondAction: .showDetails))
         // Comparing does not hide it: the failure outlasts the compare.
         #expect(line(.running, nr: .failed(reason: reason, active: nil), bypass: true).word
                 == "Noise reduction unavailable")
@@ -153,6 +153,27 @@ struct StatusPresentationTests {
         #expect(line(.failed(reason: "x"), isOn: true).action == .retry)
     }
 
+    /// A hung worker poisoned the I/O: nothing can restart it, so "Try now" is not offered.
+    @Test func hungFailureOffersNoRetry() {
+        let hung = statusLine(state: .failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor."),
+                              isOn: true, nrStatus: .idle, nrOn: true, bypass: false, latencyMs: 0,
+                              inputName: input, outputName: output, canRetry: false)
+        #expect(hung.word == "Problem")
+        #expect(hung.action == nil)
+        #expect(hung.secondAction == nil)
+    }
+
+    /// Following the Mac, whose sound output is the radio interface: say so and how to fix it,
+    /// instead of "The chosen output isn't connected".
+    @Test func outputUnavailableExplainsRadioAsMacOutputText() {
+        let l = statusLine(state: .outputUnavailable, isOn: true, nrStatus: .idle, nrOn: true, bypass: false,
+                           latencyMs: 0, inputName: input, outputName: "", outputIsRadio: true)
+        #expect(l == StatusLine(
+            word: "Output not available",
+            detail: "The Mac's sound output is set to the radio interface, whose outputs carry the radio's transmit audio. Choose another output in System Settings → Sound, or pin one here.",
+            marker: .triangle, action: .chooseOutput))
+    }
+
     @Test func iconFormsMatchStates() {
         // (state, NR on in the profile with a ready model, bypass, form)
         let table: [(EngineState, Bool, Bool, IconForm)] = [
@@ -195,6 +216,7 @@ struct StatusPresentationTests {
         #expect(StatusAction.showDetails.title == "Show details")
         #expect(StatusAction.hideDetailsTitle == "Hide details")
         #expect(StatusAction.chooseInput.title == "Choose an input…")
+        #expect(StatusAction.retryNoiseReduction.title == "Try again")
         #expect(StatusAction.privacySettingsURL.absoluteString
                 == "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
     }

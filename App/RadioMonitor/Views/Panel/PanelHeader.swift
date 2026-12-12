@@ -53,12 +53,18 @@ struct PanelHeader: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let action = line.action {
-                    Button { perform(action) } label: {
-                        Text(action == .showDetails && showingDetails ? StatusAction.hideDetailsTitle : action.title)
-                            .fontWeight(.semibold)
-                            .frame(maxWidth: .infinity)
+                    HStack(spacing: 8) {
+                        Button { perform(action) } label: {
+                            Text(title(of: action)).fontWeight(.semibold).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        if let second = line.secondAction {
+                            Button { perform(second) } label: {
+                                Text(title(of: second)).frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
                     .controlSize(.large)
                 }
                 if showingDetails, let details = line.details {
@@ -73,6 +79,10 @@ struct PanelHeader: View {
         .onChange(of: line.details) { showingDetails = false }
     }
 
+    private func title(of action: StatusAction) -> String {
+        action == .showDetails && showingDetails ? StatusAction.hideDetailsTitle : action.title
+    }
+
     private func perform(_ action: StatusAction) {
         switch action {
         case .openPrivacySettings:
@@ -83,6 +93,8 @@ struct PanelHeader: View {
             NSApp.activate()
         case .retry:
             model.retry()
+        case .retryNoiseReduction:
+            model.retryNoiseReduction()
         case .showDetails:
             showingDetails.toggle()
         }

@@ -189,6 +189,53 @@ struct ShortcutTests {
                 == "Add ⌃ or ⌥: shortcuts like ⌘W belong to other apps.")
     }
 
+    /// The model keeps the rule too, not only the recorder: a shortcut without ⌃ or ⌥ is never
+    /// registered or saved, whoever asks.
+    @Test func commandOnlyRefusedByModel() {
+        withDefaults { defaults, _ in
+            let hotKey = FakeHotKey()
+            let (model, _) = makeModel(defaults, hotKey: hotKey)
+            let cmdW = Shortcut(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(cmdKey))
+            let shiftCmdQ = Shortcut(keyCode: UInt32(kVK_ANSI_Q), modifiers: UInt32(shiftKey | cmdKey))
+            let plainF = Shortcut(keyCode: UInt32(kVK_ANSI_F), modifiers: 0)
+            for refused in [cmdW, shiftCmdQ, plainF] {
+                model.setBypassShortcut(refused)
+                #expect(hotKey.attempts.contains(refused) == false)
+                #expect(hotKey.current == .defaultBypass)
+                #expect(model.settings.bypassShortcut == .defaultBypass)
+            }
+            #expect(SettingsStore(defaults: defaults).load().bypassShortcut == .defaultBypass)
+        }
+    }
+
+    /// A stored shortcut without ⌃ or ⌥ (hand-edited, or from a build without the rule) is
+    /// replaced by ⌃⌥⌘F at launch, and that is saved.
+    @Test func disallowedStoredShortcutFallsBackAtLaunch() {
+        withDefaults { defaults, _ in
+            var s = AppSettings()
+            s.bypassShortcut = Shortcut(keyCode: UInt32(kVK_ANSI_W), modifiers: UInt32(cmdKey))
+            SettingsStore(defaults: defaults).save(s)
+            let hotKey = FakeHotKey()
+            let (model, _) = makeModel(defaults, hotKey: hotKey)
+            #expect(model.settings.bypassShortcut == .defaultBypass)
+            #expect(hotKey.attempts == [.defaultBypass])
+            #expect(hotKey.current == .defaultBypass)
+            #expect(SettingsStore(defaults: defaults).load().bypassShortcut == .defaultBypass)
+        }
+    }
+
+    /// One rule for the recorder and the model: ⌃ or ⌥ is required, ⇧ and ⌘ may be added.
+    @Test func isAllowedNeedsControlOrOption() {
+        let f = UInt32(kVK_ANSI_F)
+        #expect(Shortcut.defaultBypass.isAllowed)
+        #expect(Shortcut(keyCode: f, modifiers: UInt32(controlKey)).isAllowed)
+        #expect(Shortcut(keyCode: f, modifiers: UInt32(optionKey | shiftKey)).isAllowed)
+        #expect(Shortcut(keyCode: f, modifiers: UInt32(cmdKey)).isAllowed == false)
+        #expect(Shortcut(keyCode: f, modifiers: UInt32(shiftKey | cmdKey)).isAllowed == false)
+        #expect(Shortcut(keyCode: f, modifiers: UInt32(shiftKey)).isAllowed == false)
+        #expect(Shortcut(keyCode: f, modifiers: 0).isAllowed == false)
+    }
+
     /// Pressing the registered shortcut while the recorder listens ends recording with no
     /// change; it does not toggle bypass.
     @Test func shortcutIgnoredWhileRecording() {

@@ -13,7 +13,8 @@ import RadioEngine
 /// AM, Raw), whatever the stored profile says.
 @MainActor @Observable
 final class AppModel {
-    /// Saved on every change. Device and model changes reach the engine; profile, selection
+    /// Saved on every change (through `saveScheduler`, which the app debounces so a slider drag
+    /// is not a write per tick). Device and model changes reach the engine; profile, selection
     /// and volume changes push new params. Read-only to views: they change it through the
     /// profile methods and the setters below, which keep the profile rules.
     private(set) var settings: AppSettings {
@@ -26,7 +27,7 @@ final class AppModel {
     private(set) var nrStatus: NRStatus
 
     /// Raw audio (the chain's delay-matched compare path) instead of the filtered audio.
-    var bypass = false {
+    private(set) var bypass = false {
         didSet { if bypass != oldValue { pushParams() } }
     }
 
@@ -39,6 +40,8 @@ final class AppModel {
 
     /// The devices last read by `refreshDevices()`.
     private(set) var devices: [AudioDevice] = []
+    /// The Mac's sound output (UID) as last read by `refreshDevices()`.
+    private var macOutputUID: String?
 
     /// The Settings tab to show when Settings next opens. The panel's "Choose an input…" and
     /// "Choose output…" set it to Devices.
@@ -61,6 +64,8 @@ final class AppModel {
     /// Whether turning monitoring on the first time shows the explanation. The app turns it on;
     /// models in tests that do not care leave it off.
     @ObservationIgnored private let showsFirstRun: Bool
+    /// When settings changes are written. Immediate unless the app passes a debounced one.
+    @ObservationIgnored private let saveScheduler: SaveScheduling
 
     /// The first-run explanation is on screen: the owner turned monitoring on for the first
     /// time. Nothing has started and macOS has not been asked yet.
@@ -88,9 +93,11 @@ final class AppModel {
 
     init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices(),
          loginItem: LoginItemControlling? = nil, hotKey: HotKeyRegistering? = nil,
-         inputVolume: InputVolumeControlling? = nil, showsFirstRun: Bool = false) {
+         inputVolume: InputVolumeControlling? = nil, showsFirstRun: Bool = false,
+         saveScheduler: SaveScheduling = ImmediateSave()) {
         self.inputVolume = inputVolume
         self.showsFirstRun = showsFirstRun
+        self.saveScheduler = saveScheduler
         self.engine = engine
         self.store = store
         self.deviceList = deviceList
@@ -111,7 +118,14 @@ final class AppModel {
                 loginItemError = loginItemApprovalMessage
             }
         }
-        if syncedLoginItem { store.save(loaded) }
+        // The shortcut rule holds for stored settings too (hand-edited, or from an older build):
+        // one without ⌃ or ⌥ is replaced by the default before anything registers it.
+        var replacedShortcut = false
+        if !loaded.bypassShortcut.isAllowed {
+            loaded.bypassShortcut = .defaultBypass
+            replacedShortcut = true
+        }
+        if syncedLoginItem || replacedShortcut { store.save(loaded) }
         settings = loaded
         state = engine.state
         nrStatus = engine.nrStatus
@@ -243,11 +257,11 @@ final class AppModel {
         _ = register(settings.bypassShortcut)
     }
 
-    /// Changes the bypass shortcut. The new one is registered before the old one is released;
-    /// if it cannot be registered, the old one stays (registered and saved) and
-    /// `shortcutError` says why.
+    /// Changes the bypass shortcut. One without ⌃ or ⌥ (`Shortcut.isAllowed`) is refused with
+    /// no change, whoever asks. The new one is registered before the old one is released; if it
+    /// cannot be registered, the old one stays (registered and saved) and `shortcutError` says why.
     func setBypassShortcut(_ shortcut: Shortcut) {
-        guard register(shortcut) else { return }
+        guard shortcut.isAllowed, register(shortcut) else { return }
         settings.bypassShortcut = shortcut
     }
 
@@ -351,13 +365,25 @@ final class AppModel {
     }
 
     /// Restarts the engine with the current params (the panel's "Try now"). Does nothing
-    /// while off. Unlike turning off and on again, it keeps bypass.
+    /// while off, or once a hung worker has poisoned the engine (`stop()` would get round the
+    /// engine's own guard and only flicker through Starting). Unlike turning off and on again,
+    /// it keeps bypass.
     func retry() {
-        guard isOn else { return }
+        guard isOn, engine.canRetry else { return }
         engine.stop()
         pushParams()
         engine.start()
     }
+
+    /// "Try again" on the noise-reduction card: asks the engine for the same model again, which
+    /// retries a failed load. Does nothing unless the load failed.
+    func retryNoiseReduction() {
+        guard case .failed = nrStatus else { return }
+        engine.nrModel = settings.nrModel
+    }
+
+    /// Writes a settings save that is still waiting (the app does this as it quits).
+    func flushPendingSave() { saveScheduler.flush() }
 
     // MARK: - Presentation
 
@@ -371,7 +397,8 @@ final class AppModel {
     var statusLine: StatusLine {
         RadioMonitor.statusLine(state: state, isOn: isOn, nrStatus: nrStatus, nrOn: effectiveProfile.nrOn,
                                 bypass: bypass, latencyMs: latencyMs,
-                                inputName: settings.input?.name ?? "", outputName: outputName)
+                                inputName: settings.input?.name ?? "", outputName: outputName,
+                                outputIsRadio: macOutputIsRadio, canRetry: engine.canRetry)
     }
 
     /// The output picker's rows, from the devices last read, and the row of the saved choice.
@@ -384,6 +411,8 @@ final class AppModel {
     func refreshDevices() {
         let now = deviceList.devices()
         if now != devices { devices = now }
+        let uid = deviceList.defaultOutputUID()
+        if uid != macOutputUID { macOutputUID = uid }
         updateInputVolumeLow()
     }
 
@@ -401,6 +430,14 @@ final class AppModel {
         var p = currentProfile
         if !nrAvailability(profile: p).available { p.nrOn = false }
         return p
+    }
+
+    /// Following the Mac, whose sound output (as last read) is the radio interface. From the
+    /// cached device list: the status line is read on every redraw.
+    private var macOutputIsRadio: Bool {
+        guard settings.output == .systemDefault, let uid = macOutputUID,
+              let out = devices.first(where: { $0.uid == uid && $0.outputChannels > 0 }) else { return false }
+        return isRadioInterface(out, devices: devices, inputUID: settings.input?.uid, inputName: settings.input?.name)
     }
 
     private var outputName: String {
@@ -437,7 +474,11 @@ final class AppModel {
 
     private func settingsChanged(from old: AppSettings) {
         guard settings != old else { return }
-        store.save(settings)
+        // Saves the settings as they are when the save runs, so coalesced changes save the last.
+        saveScheduler.schedule { [weak self] in
+            guard let self else { return }
+            self.store.save(self.settings)
+        }
         if settings.input != old.input {
             engine.input = settings.input
             updateInputVolumeLow()
