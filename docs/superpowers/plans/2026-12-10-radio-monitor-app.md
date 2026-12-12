@@ -641,6 +641,7 @@ Approach, the parts the signatures do not determine:
 
 ## Later (not planned)
 
+- Premium NNR: revisit if filters change or other models are added (owner, 2026-12-11: the difference from Standard is small to their ear, so it stays "Experimental" for now).
 - flrig: read the radio's mode over flrig's XML-RPC interface and switch profile automatically. The method names and port must be checked against a running flrig; it was not running when this was written.
 - NNR's CW models (they expect 200–3000 Hz input with the narrow filter applied afterwards).
 - Automatic notch, likely from WDSP's `anf` block.
