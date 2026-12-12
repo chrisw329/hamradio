@@ -1,0 +1,60 @@
+name: RadioMonitor
+options:
+  deploymentTarget:
+    macOS: "26.0"
+configFiles:
+  Debug: Base.xcconfig
+  Release: Base.xcconfig
+packages:
+  RadioCore:
+    path: ..
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    ARCHS: arm64
+    CODE_SIGN_STYLE: Automatic
+    CODE_SIGN_IDENTITY: "Apple Development"
+    ENABLE_HARDENED_RUNTIME: YES
+targets:
+  RadioMonitor:
+    type: application
+    platform: macOS
+    sources: [RadioMonitor]
+    dependencies:
+      - package: RadioCore
+        product: RadioEngine
+    info:
+      path: RadioMonitor/Info.plist
+      properties:
+        CFBundleName: Radio Monitor
+        CFBundleDisplayName: Radio Monitor
+        LSUIElement: true
+        NSMicrophoneUsageDescription: "Radio Monitor plays your radio's receive audio through this Mac."
+    entitlements:
+      path: RadioMonitor/RadioMonitor.entitlements
+      properties:
+        com.apple.security.device.audio-input: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chris.RadioMonitor
+        ENABLE_APP_SANDBOX: NO
+  RadioMonitorTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [RadioMonitorTests]
+    dependencies:
+      - target: RadioMonitor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.chris.RadioMonitorTests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/RadioMonitor.app/Contents/MacOS/RadioMonitor"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  RadioMonitor:
+    build:
+      targets:
+        RadioMonitor: all
+        RadioMonitorTests: [test]
+    test:
+      targets: [RadioMonitorTests]

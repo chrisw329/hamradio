@@ -1,0 +1,2 @@
+// Optional, git-ignored personal signing settings (DEVELOPMENT_TEAM).
+#include? "Local.xcconfig"
