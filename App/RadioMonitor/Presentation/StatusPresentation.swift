@@ -46,7 +46,12 @@ struct StatusLine: Equatable {
     var action: StatusAction?
     /// What "Show details" reveals.
     var details: String? = nil
+    /// A hint shown under the message (the no-audio help in the Waiting state).
+    var help: String? = nil
 }
+
+/// Help for a radio that is connected but silent (shown while waiting, and on the volume warning).
+let noAudioHelp = "No audio? On the G90, use U-D or L-D mode so receive audio reaches the Digirig, and turn AF volume up."
 
 /// The state to show, given the switch. The switch leads while the engine catches up: on with
 /// the engine still off shows Starting, and off shows Off whatever the engine still reports,
@@ -118,7 +123,7 @@ func statusLine(state: EngineState, isOn: Bool, nrStatus: NRStatus, nrOn: Bool, 
         return StatusLine(
             word: "Waiting for radio interface",
             detail: "\(inputAtStart) isn’t connected. Plug in the Digirig and monitoring resumes on its own.",
-            marker: .triangle, action: .chooseInput)
+            marker: .triangle, action: .chooseInput, help: noAudioHelp)
     case .reconnecting(let attempt):
         let seconds = Int(retryDelay(attempt: attempt))
         return StatusLine(

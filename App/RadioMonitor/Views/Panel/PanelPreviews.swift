@@ -34,6 +34,14 @@ final class PreviewEngine: EngineControlling {
     }
 }
 
+/// A volume control that stands still, for previews: it never touches a device.
+@MainActor
+struct PreviewVolume: InputVolumeControlling {
+    var volume: Float
+    func inputVolume(of id: UInt32) -> Float? { volume }
+    func setInputVolume(_ v: Float, of id: UInt32) -> Bool { false }
+}
+
 /// A fixed device list for previews: the design's devices.
 struct PreviewDevices: DeviceListing {
     var includeHeadphones = true
@@ -56,7 +64,7 @@ struct PreviewDevices: DeviceListing {
 
 /// The panel states the previews and renders show (PanelStates.dc.html).
 enum PanelScenario: String, CaseIterable {
-    case off, monitoring, waiting, outputUnavailable, nrProblem, cw
+    case off, monitoring, waiting, outputUnavailable, nrProblem, cw, firstRun, lowVolume
 
     /// A model in this state, monitoring on where the state needs it. Settings go to `defaults`.
     @MainActor
@@ -66,9 +74,9 @@ enum PanelScenario: String, CaseIterable {
         let engine: PreviewEngine
         var devices = PreviewDevices()
         switch self {
-        case .off:
+        case .off, .firstRun:
             engine = PreviewEngine(state: .off, nrStatus: .idle, peaks: (0, 0), latencyMs: 0)
-        case .monitoring, .cw:
+        case .monitoring, .cw, .lowVolume:
             engine = PreviewEngine(state: .running, nrStatus: .ready(.standard),
                                    peaks: (peak(0.62), peak(0.48)), latencyMs: 78)
         case .waiting:
@@ -82,11 +90,15 @@ enum PanelScenario: String, CaseIterable {
                                    nrStatus: .failed(reason: "The NNR Standard model could not be created.", active: nil),
                                    peaks: (peak(0.60), peak(0.58)), latencyMs: 24)
         }
-        let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults), deviceList: devices)
+        let model = AppModel(engine: engine, store: SettingsStore(defaults: defaults), deviceList: devices,
+                             inputVolume: self == .lowVolume ? PreviewVolume(volume: 0) : nil,
+                             showsFirstRun: self == .firstRun)
         model.setOutput(.device(DeviceRef(uid: "preview-headphones", name: "External Headphones",
                                           manufacturer: "Apple Inc.")))
         model.selectProfile(named: self == .cw ? "CW" : "Voice")
-        if self != .off {
+        if self == .firstRun {
+            model.setOn(true)       // shows the explanation
+        } else if self != .off {
             model.setOn(true)
             model.refreshMeters()
         }
@@ -106,4 +118,6 @@ private func previewPanel(_ scenario: PanelScenario) -> some View {
 #Preview("Noise reduction unavailable") { previewPanel(.nrProblem) }
 #Preview("CW") { previewPanel(.cw) }
 #Preview("Off") { previewPanel(.off) }
+#Preview("First run") { previewPanel(.firstRun) }
+#Preview("Input volume low") { previewPanel(.lowVolume) }
 #endif

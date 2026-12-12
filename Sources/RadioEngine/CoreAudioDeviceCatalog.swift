@@ -72,6 +72,43 @@ public final class CoreAudioDeviceCatalog: DeviceCatalog, @unchecked Sendable {
         return Self.string(id, kAudioDevicePropertyDeviceUID)
     }
 
+    /// The device's input volume, 0...1, or nil when it has none to read (no such device, or no
+    /// volume control on the input side). Reads the main element, then element 1.
+    public func inputVolume(of id: UInt32) -> Float? {
+        for element in Self.volumeElements {
+            var addr = Self.volumeAddress(element)
+            guard AudioObjectHasProperty(id, &addr) else { continue }
+            var value = Float32(0)
+            var size = UInt32(MemoryLayout<Float32>.size)
+            if AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &value) == noErr { return value }
+        }
+        return nil
+    }
+
+    /// Sets the device's input volume (clamped to 0...1). False when the device has no settable
+    /// input volume or the write failed. Uses the main element, then element 1.
+    @discardableResult
+    public func setInputVolume(_ v: Float, of id: UInt32) -> Bool {
+        var value = Float32(min(max(v.isNaN ? 0 : v, 0), 1))
+        for element in Self.volumeElements {
+            var addr = Self.volumeAddress(element)
+            guard AudioObjectHasProperty(id, &addr) else { continue }
+            var settable = DarwinBoolean(false)
+            guard AudioObjectIsPropertySettable(id, &addr, &settable) == noErr, settable.boolValue else { continue }
+            if AudioObjectSetPropertyData(id, &addr, 0, nil, UInt32(MemoryLayout<Float32>.size), &value) == noErr {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static let volumeElements: [AudioObjectPropertyElement] = [kAudioObjectPropertyElementMain, 1]
+
+    private static func volumeAddress(_ element: AudioObjectPropertyElement) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
+                                   mScope: kAudioDevicePropertyScopeInput, mElement: element)
+    }
+
     private static func address(_ selector: AudioObjectPropertySelector,
                                 scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
         AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)

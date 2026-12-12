@@ -18,7 +18,8 @@ struct RadioMonitorApp: App {
         let catalog = CoreAudioDeviceCatalog()      // the engine watches it; the pickers list it
         let engine = Engine(catalog: catalog, permission: MicrophonePermission())
         let model = AppModel(engine: engine, store: SettingsStore(defaults: .standard),
-                             deviceList: catalog, loginItem: SystemLoginItem(), hotKey: CarbonHotKeyRegistrar())
+                             deviceList: catalog, loginItem: SystemLoginItem(), hotKey: CarbonHotKeyRegistrar(),
+                             inputVolume: catalog, showsFirstRun: true)
         model.registerBypassShortcut()
         _model = State(initialValue: model)
     }

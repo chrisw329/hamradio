@@ -35,12 +35,14 @@ struct AppSettings: Codable, Equatable {
     var openAtLogin = false
     var startOnLaunch = false
     var bypassShortcut: Shortcut = .defaultBypass
+    /// The first-run explanation has been accepted ("Continue"). "Not now" leaves it false.
+    var firstRunDone = false
 
     init() {}
 
     private enum CodingKeys: String, CodingKey {
         case profiles, selectedProfileName, volumeDb, input, output, nrModel
-        case openAtLogin, startOnLaunch, bypassShortcut
+        case openAtLogin, startOnLaunch, bypassShortcut, firstRunDone
     }
 
     init(from decoder: Decoder) throws {
@@ -64,6 +66,7 @@ struct AppSettings: Codable, Equatable {
         openAtLogin = field(.openAtLogin, false)
         startOnLaunch = field(.startOnLaunch, false)
         bypassShortcut = field(.bypassShortcut, Shortcut.defaultBypass)
+        firstRunDone = field(.firstRunDone, false)
         repairProfiles()
     }
 
@@ -78,6 +81,7 @@ struct AppSettings: Codable, Equatable {
         try c.encode(openAtLogin, forKey: .openAtLogin)
         try c.encode(startOnLaunch, forKey: .startOnLaunch)
         try c.encode(bypassShortcut, forKey: .bypassShortcut)
+        try c.encode(firstRunDone, forKey: .firstRunDone)
     }
 
     static func isBuiltIn(_ name: String) -> Bool {

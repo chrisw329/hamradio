@@ -56,6 +56,19 @@ final class AppModel {
     /// The global bypass shortcut. Nil in tests that do not care (and in the test host): the
     /// shortcut is then only stored.
     @ObservationIgnored private let hotKey: HotKeyRegistering?
+    /// Nil in tests that do not care: nothing is then ever flagged.
+    @ObservationIgnored private let inputVolume: InputVolumeControlling?
+    /// Whether turning monitoring on the first time shows the explanation. The app turns it on;
+    /// models in tests that do not care leave it off.
+    @ObservationIgnored private let showsFirstRun: Bool
+
+    /// The first-run explanation is on screen: the owner turned monitoring on for the first
+    /// time. Nothing has started and macOS has not been asked yet.
+    private(set) var showsFirstRunExplanation = false
+
+    /// While monitoring, the resolved input's macOS volume is at or below 5%: the panel says
+    /// so and offers "Set to 60%".
+    private(set) var inputVolumeLow = false
 
     /// Why the last "Open at login" change failed; shown under the toggle. Cleared by the next
     /// success.
@@ -74,7 +87,10 @@ final class AppModel {
     private(set) var isRecordingShortcut = false
 
     init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices(),
-         loginItem: LoginItemControlling? = nil, hotKey: HotKeyRegistering? = nil) {
+         loginItem: LoginItemControlling? = nil, hotKey: HotKeyRegistering? = nil,
+         inputVolume: InputVolumeControlling? = nil, showsFirstRun: Bool = false) {
+        self.inputVolume = inputVolume
+        self.showsFirstRun = showsFirstRun
         self.engine = engine
         self.store = store
         self.deviceList = deviceList
@@ -103,7 +119,10 @@ final class AppModel {
         engine.input = loaded.input
         engine.output = loaded.output
         if engine.nrModel != loaded.nrModel { engine.nrModel = loaded.nrModel }
-        engine.onStateChange = { [weak self] in self?.state = $0 }
+        engine.onStateChange = { [weak self] in
+            self?.state = $0
+            self?.updateInputVolumeLow()
+        }
         engine.onNRStatusChange = { [weak self] in self?.nrStatus = $0 }
 
         if loaded.startOnLaunch { setOn(true) }
@@ -242,6 +261,10 @@ final class AppModel {
     func setOn(_ on: Bool) {
         guard on != isOn else { return }
         if on {
+            if showsFirstRun && !settings.firstRunDone {
+                showsFirstRunExplanation = true
+                return
+            }
             pushParams()
             engine.start()
         } else {
@@ -250,6 +273,43 @@ final class AppModel {
             bypass = false
         }
         isOn = on
+        updateInputVolumeLow()
+    }
+
+    /// "Continue" on the first-run explanation: remembers it was seen, then starts, which is
+    /// when macOS asks for microphone access.
+    func continueFirstRun() {
+        guard showsFirstRunExplanation else { return }
+        showsFirstRunExplanation = false
+        settings.firstRunDone = true
+        setOn(true)
+    }
+
+    /// "Not now": back to Off. The explanation comes again the next time monitoring is turned on.
+    func declineFirstRun() {
+        showsFirstRunExplanation = false
+    }
+
+    /// "Set to 60%" on the low-volume warning.
+    func fixInputVolume() {
+        guard let inputVolume, let id = resolvedInputID() else { return }
+        _ = inputVolume.setInputVolume(inputVolumeFixValue, of: id)
+        updateInputVolumeLow()
+    }
+
+    /// Reads the resolved input's volume again. Runs on start, on device and state changes, and
+    /// when the panel opens (`refreshDevices()`); clears when not monitoring.
+    func updateInputVolumeLow() {
+        var low = false
+        if isOn, let inputVolume, let id = resolvedInputID(), let v = inputVolume.inputVolume(of: id) {
+            low = v <= inputVolumeLowThreshold
+        }
+        if low != inputVolumeLow { inputVolumeLow = low }
+    }
+
+    private func resolvedInputID() -> UInt32? {
+        guard let ref = settings.input else { return nil }
+        return resolve(ref, in: deviceList.devices(), needsInput: true)?.id
     }
 
     /// "Hold to compare" pressed: unfiltered audio until `endHoldToCompare()`. Does nothing
@@ -324,6 +384,7 @@ final class AppModel {
     func refreshDevices() {
         let now = deviceList.devices()
         if now != devices { devices = now }
+        updateInputVolumeLow()
     }
 
     /// Reads levels and latency from the engine. The panel calls this on a 100 ms timer while
@@ -377,7 +438,10 @@ final class AppModel {
     private func settingsChanged(from old: AppSettings) {
         guard settings != old else { return }
         store.save(settings)
-        if settings.input != old.input { engine.input = settings.input }
+        if settings.input != old.input {
+            engine.input = settings.input
+            updateInputVolumeLow()
+        }
         if settings.output != old.output { engine.output = settings.output }
         if settings.nrModel != old.nrModel { engine.nrModel = settings.nrModel }
         if settings.profiles != old.profiles || settings.selectedProfileName != old.selectedProfileName

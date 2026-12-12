@@ -10,6 +10,14 @@ struct PanelView: View {
     @State private var windowVisible = true
 
     var body: some View {
+        if model.showsFirstRunExplanation {
+            FirstRunView(model: model)
+        } else {
+            panel
+        }
+    }
+
+    private var panel: some View {
         VStack(spacing: 0) {
             PanelHeader(model: model)
                 .padding(EdgeInsets(top: 14, leading: 16, bottom: 12, trailing: 16))

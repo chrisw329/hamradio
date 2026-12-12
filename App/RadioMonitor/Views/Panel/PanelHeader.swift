@@ -38,11 +38,20 @@ struct PanelHeader: View {
             .accessibilityElement(children: .combine)
             MetersView(input: isOn ? meterFraction(peak: model.levels.input) : 0,
                        output: isOn ? meterFraction(peak: model.levels.output) : 0)
+            if isOn && model.inputVolumeLow {
+                InputVolumeWarning(model: model)
+            }
             if !inline {
                 Text(line.detail)
                     .font(.system(size: 13))
                     .lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
+                if let help = line.help {
+                    Text(help)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
                 if let action = line.action {
                     Button { perform(action) } label: {
                         Text(action == .showDetails && showingDetails ? StatusAction.hideDetailsTitle : action.title)
@@ -109,5 +118,33 @@ struct StatusMarkerView: View {
         }
         .frame(width: 12, height: 12)
         .accessibilityHidden(true)
+    }
+}
+
+/// The input volume is at or below 5%: the panel says so and offers the fix, instead of showing
+/// "Monitoring" over silence.
+struct InputVolumeWarning: View {
+    let model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                StatusMarkerView(marker: .triangle)
+                    .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4 }
+                Text("Radio interface volume is turned down")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 0)
+                Button("Set to 60%") { model.fixInputVolume() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+            }
+            .accessibilityElement(children: .contain)
+            Text("macOS has the input volume of the radio interface turned all the way down (or nearly), so you will hear nothing. " + noAudioHelp)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(10)
+        .background(PanelStyle.attention.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
     }
 }
