@@ -127,6 +127,29 @@ struct SettingsLogicTests {
         }
     }
 
+    /// The stored choice is the status read back after `setEnabled`, not the one asked for.
+    @Test func openAtLoginStoresStatusReadBack() {
+        withDefaults { defaults, _ in
+            let login = FakeLoginItem()
+            login.statusAfterEnable = .notRegistered       // register "succeeded" but did not take
+            let model = makeModel(defaults, loginItem: login)
+            model.setOpenAtLogin(true)
+            #expect(login.setCalls == [true])
+            #expect(model.settings.openAtLogin == false)
+            #expect(SettingsStore(defaults: defaults).load().openAtLogin == false)
+            #expect(model.loginItemNeedsApproval == false)
+
+            login.statusAfterEnable = .notFound
+            model.setOpenAtLogin(true)
+            #expect(model.settings.openAtLogin == false)
+
+            login.statusAfterEnable = .enabled
+            model.setOpenAtLogin(true)
+            #expect(model.settings.openAtLogin)
+            #expect(SettingsStore(defaults: defaults).load().openAtLogin)
+        }
+    }
+
     @Test func launchWithRequiresApprovalIsOffWithMessage() {
         withDefaults { defaults, _ in
             var s = SettingsStore(defaults: defaults).load()

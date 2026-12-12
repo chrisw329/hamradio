@@ -53,6 +53,9 @@ final class AppModel {
     @ObservationIgnored private let deviceList: DeviceListing
     /// Nil in tests that do not care: the setting is then only stored.
     @ObservationIgnored private let loginItem: LoginItemControlling?
+    /// The global bypass shortcut. Nil in tests that do not care (and in the test host): the
+    /// shortcut is then only stored.
+    @ObservationIgnored private let hotKey: HotKeyRegistering?
 
     /// Why the last "Open at login" change failed; shown under the toggle. Cleared by the next
     /// success.
@@ -61,12 +64,17 @@ final class AppModel {
     /// "Open Login Items…" button next to the message.
     private(set) var loginItemNeedsApproval = false
 
+    /// Why the bypass shortcut could not be registered; shown under the recorder. Cleared by
+    /// the next successful registration.
+    private(set) var shortcutError: String?
+
     init(engine: EngineControlling, store: SettingsStore, deviceList: DeviceListing = NoDevices(),
-         loginItem: LoginItemControlling? = nil) {
+         loginItem: LoginItemControlling? = nil, hotKey: HotKeyRegistering? = nil) {
         self.engine = engine
         self.store = store
         self.deviceList = deviceList
         self.loginItem = loginItem
+        self.hotKey = hotKey
         var loaded = store.load()
         loaded.repairProfiles()
         // The system is the truth for the login item: the owner can change it in System Settings.
@@ -174,33 +182,50 @@ final class AppModel {
     func setNRModel(_ model: NRModel) { settings.nrModel = model }
     func setInput(_ input: DeviceRef?) { settings.input = input }
     func setOutput(_ output: OutputChoice) { settings.output = output }
-    /// Registers or unregisters the login item, then saves the choice. On failure the setting
-    /// stays as it was (the toggle snaps back) and `loginItemError` says why.
+    /// Registers or unregisters the login item, then saves the status the system reports
+    /// afterwards: on only if it is enabled. Requires-approval is saved as off with the approval
+    /// prompt. On failure the setting stays as it was (the toggle snaps back) and
+    /// `loginItemError` says why.
     func setOpenAtLogin(_ on: Bool) {
-        if let loginItem {
-            do {
-                try loginItem.setEnabled(on)
-                if on && loginItem.status == .requiresApproval {
-                    // Registered, but not active until the owner approves it: the toggle stays off.
-                    loginItemNeedsApproval = true
-                    loginItemError = loginItemApprovalMessage
-                    settings.openAtLogin = false
-                    return
-                }
-                loginItemNeedsApproval = false
-                loginItemError = nil
-            } catch {
-                loginItemNeedsApproval = false
-                loginItemError = error.localizedDescription
-                return
-            }
+        guard let loginItem else {
+            settings.openAtLogin = on
+            return
         }
-        settings.openAtLogin = on
+        do {
+            try loginItem.setEnabled(on)
+        } catch {
+            loginItemNeedsApproval = false
+            loginItemError = error.localizedDescription
+            return
+        }
+        let status = loginItem.status
+        if status == .requiresApproval {
+            // Registered, but not active until the owner approves it: the toggle stays off.
+            loginItemNeedsApproval = true
+            loginItemError = loginItemApprovalMessage
+        } else {
+            loginItemNeedsApproval = false
+            loginItemError = nil
+        }
+        settings.openAtLogin = status == .enabled
     }
     /// The "Open Login Items…" button.
     func openLoginItemsSettings() { loginItem?.openSystemSettings() }
     func setStartOnLaunch(_ on: Bool) { settings.startOnLaunch = on }
-    func setBypassShortcut(_ shortcut: Shortcut) { settings.bypassShortcut = shortcut }
+
+    /// Registers the stored bypass shortcut. The app calls this once at launch, after the model
+    /// exists. If another app has it, `shortcutError` says so and the setting is kept.
+    func registerBypassShortcut() {
+        _ = register(settings.bypassShortcut)
+    }
+
+    /// Changes the bypass shortcut. The new one is registered before the old one is released;
+    /// if it cannot be registered, the old one stays (registered and saved) and
+    /// `shortcutError` says why.
+    func setBypassShortcut(_ shortcut: Shortcut) {
+        guard register(shortcut) else { return }
+        settings.bypassShortcut = shortcut
+    }
 
     // MARK: - Monitoring
 
@@ -245,6 +270,10 @@ final class AppModel {
         if bypassBeforeHold != nil { bypassToggledDuringHold = true }
         bypass.toggle()
     }
+
+    /// The global shortcut was pressed: the same as `toggleBypass()` (nothing while off,
+    /// otherwise flips `bypass`; during a hold, the toggle wins on release).
+    func toggleBypassFromShortcut() { toggleBypass() }
 
     /// Restarts the engine with the current params (the panel's "Try now"). Does nothing
     /// while off. Unlike turning off and on again, it keeps bypass.
@@ -315,6 +344,15 @@ final class AppModel {
 
     private func isAvailable(_ name: String) -> Bool {
         !name.isEmpty && index(of: name) == nil && !AppSettings.isBuiltIn(name)
+    }
+
+    /// Registers `shortcut` as the bypass shortcut (the registrar releases the old one only on
+    /// success) and updates `shortcutError`. Without a registrar it always succeeds.
+    private func register(_ shortcut: Shortcut) -> Bool {
+        guard let hotKey else { return true }
+        let ok = hotKey.register(shortcut) { [weak self] in self?.toggleBypassFromShortcut() }
+        shortcutError = ok ? nil : shortcutInUseMessage
+        return ok
     }
 
     private func pushParams() {

@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Open at login and start-on-launch. Both are off by default, so audio never starts on its own.
+/// Open at login, start-on-launch and the bypass shortcut. The first two are off by default, so
+/// audio never starts on its own.
 struct GeneralTab: View {
     let model: AppModel
 
@@ -25,7 +26,22 @@ struct GeneralTab: View {
                                                                          set: { model.setStartOnLaunch($0) }))
             Text("Both are off by default, so audio never starts on its own.")
                 .font(SettingsStyle.note).foregroundStyle(.secondary)
-            // Task 25 adds the bypass shortcut row here.
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    Text("Bypass the filters")
+                    ShortcutRecorder(shortcut: model.settings.bypassShortcut,
+                                     onRecord: { model.setBypassShortcut($0) })
+                }
+                if let error = model.shortcutError {
+                    Text(error)
+                        .font(SettingsStyle.note)
+                        .foregroundStyle(PanelStyle.attention)
+                }
+                Text("Works when Radio Monitor is not in front: press for unfiltered audio, press again "
+                     + "for filtered.")
+                    .font(SettingsStyle.note).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 }

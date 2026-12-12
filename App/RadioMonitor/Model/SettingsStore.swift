@@ -3,7 +3,7 @@ import Foundation
 import RadioEngine
 
 /// A global keyboard shortcut in Carbon terms (`kVK_*` key code, `cmdKey`-style modifier mask).
-struct Shortcut: Codable, Equatable {
+struct Shortcut: Codable, Hashable {
     var keyCode: UInt32
     var modifiers: UInt32
 

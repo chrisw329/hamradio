@@ -9,16 +9,18 @@ struct RadioMonitorApp: App {
     /// known from the first line of `init` (the XCTest classes may not be loaded yet then).
     static let isTestHost = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
-    /// Nil when running as the test host: no engine, no device catalog, no permission request
-    /// and no audio, whatever the stored settings say.
+    /// Nil when running as the test host: no engine, no device catalog, no permission request,
+    /// no global shortcut and no audio, whatever the stored settings say.
     @State private var model: AppModel?
 
     init() {
         guard !Self.isTestHost else { return }
         let catalog = CoreAudioDeviceCatalog()      // the engine watches it; the pickers list it
         let engine = Engine(catalog: catalog, permission: MicrophonePermission())
-        _model = State(initialValue: AppModel(engine: engine, store: SettingsStore(defaults: .standard),
-                                              deviceList: catalog, loginItem: SystemLoginItem()))
+        let model = AppModel(engine: engine, store: SettingsStore(defaults: .standard),
+                             deviceList: catalog, loginItem: SystemLoginItem(), hotKey: CarbonHotKeyRegistrar())
+        model.registerBypassShortcut()
+        _model = State(initialValue: model)
     }
 
     var body: some Scene {
