@@ -442,6 +442,7 @@ struct Rig {
         await r.start()
         let hung = EngineState.failed(reason: "Audio processing stopped responding. Quit and reopen Radio Monitor.")
         #expect(r.engine.state == hung)
+        #expect(r.engine.canRetry == false)         // the app offers no "Try now"
         let starts = r.io.starts.count
         var calls = 0
         r.engine.onStateChange = { _ in calls += 1 }
@@ -457,6 +458,7 @@ struct Rig {
     @Test func healthyAudioKeepsRunning() async {
         let r = Rig()
         await r.startRunning()
+        #expect(r.engine.canRetry)
         for _ in 0..<20 {
             r.io.deliver()
             r.engine.watchdogTick()

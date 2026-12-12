@@ -156,6 +156,10 @@ import RadioDSP
         feed(.stop)
     }
 
+    /// False once a hung worker has poisoned the I/O: nothing can start again until the app is
+    /// quit and reopened, so the app offers no "Try now".
+    public var canRetry: Bool { !io.isPoisoned }
+
     public func setParams(_ p: rdsp_params) { io.setParams(p) }
     public func levels() -> (input: Float, output: Float) { io.levels() }
     /// The block times (`blockMaxUs`, `blockMeanUs`) cover the time since the previous call, so
