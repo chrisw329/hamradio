@@ -635,6 +635,13 @@ Approach, the parts the signatures do not determine:
 ## Phase 5: Finish (outline)
 
 - Demo for gauging interest (owner, 2026-12-11): screenshots of the icon, panel (monitoring and a needs-attention state) and Settings, and a short screen-recorded video with the radio audio captured, showing on/off, a weak signal with noise reduction off then on, the bypass shortcut, and unplug/replug recovery. Check frames for personal details before sharing. If people want the app itself, it must be offered with source under the GPL (spec section 7).
+- Repo ready to go public, done with the demo stage (owner, 2026-12-11; the owner decides when to flip it public):
+  - a README with what it does, screenshots, the video link, requirements (G90 or any rig with a USB sound interface, macOS 26, Apple silicon), build steps and credits;
+  - a `COPYING` file with the GPL-3.0 text, and licence headers checked;
+  - a scan of the whole history for secrets and personal details (commit author email, paths with the username, the station call sign, anything in docs/);
+  - recordings stay out of git (`Fixtures/raw/` is ignored);
+  - remove or rewrite the internal process notes that would confuse a visitor;
+  - a release build attached to a GitHub release, with notes on Gatekeeper (the app is signed for development, not notarised).
 
 - Persist settings and profiles; "Open at login" through `SMAppService.mainApp`, off by default; "Start monitoring when the app opens", off by default.
 - Install to `/Applications`; confirm the audio-input permission survives a rebuild.
