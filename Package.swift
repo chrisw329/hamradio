@@ -7,6 +7,7 @@ let package = Package(
     products: [
         .library(name: "RadioDSP", targets: ["RadioDSP"]),
         .library(name: "RadioNNR", targets: ["RadioNNR"]),
+        .library(name: "RadioEngine", targets: ["RadioEngine"]),
         .executable(name: "radiodsp-cli", targets: ["radiodsp-cli"]),
         .executable(name: "radiomonitor-cli", targets: ["radiomonitor-cli"]),
     ],
