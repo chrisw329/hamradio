@@ -44,7 +44,7 @@ import RadioDSP
     static let workerStallReason = "Audio processing stopped"
     static let hungReason = "Audio processing stopped responding. Quit and reopen Radio Monitor."
     static let nrFailureReason = "Noise reduction could not start"
-    private static let log = Logger(subsystem: "com.chris.RadioMonitor", category: "engine")
+    private static let log = Logger(subsystem: "com.kk7fyc.RadioMonitor", category: "engine")
     private static let startTicks = 4     // 1 s for input and output callbacks to arrive after a start
     private static let stallTicks = 2     // 500 ms without progress while running
     private static let outputRetryTicks = 8   // 2 s between output retries in outputUnavailable
@@ -96,7 +96,7 @@ import RadioDSP
     private var nrGeneration = 0          // bumped by each load; an older creation is dropped
     /// Creations and frees run here, one after another. NNR's create and destroy share a
     /// process-wide lock, so neither may run on the main actor (nor ever on the worker).
-    private let nrQueue = DispatchQueue(label: "com.chris.RadioMonitor.nr", qos: .utility)
+    private let nrQueue = DispatchQueue(label: "com.kk7fyc.RadioMonitor.nr", qos: .utility)
     /// Creations still running, by generation; each hops back to the main actor when done.
     private var nrLoads: [Int: Task<Void, Never>] = [:]
     /// Frees handed to `nrQueue` so far; `nrSettled` uses it to see that none was added.

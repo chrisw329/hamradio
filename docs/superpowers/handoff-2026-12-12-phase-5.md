@@ -13,7 +13,7 @@ Start the next session here. The full Phase 5 list lives in `docs/superpowers/pl
 
 - Package: `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
 - App: see README "Building the app". Signing needs `App/Local.xcconfig` (git-ignored, copied from `App/Local.xcconfig.example`) with the owner's team ID; it already exists on this Mac.
-- Release build: `xcodebuild -project App/RadioMonitor.xcodeproj -scheme RadioMonitor -configuration Release -derivedDataPath App/build build`, then replace the app in `~/Applications` after quitting the running copy (`osascript -e 'tell application id "com.chris.RadioMonitor" to quit'`, which also flushes settings).
+- Release build: `xcodebuild -project App/RadioMonitor.xcodeproj -scheme RadioMonitor -configuration Release -derivedDataPath App/build build`, then replace the app in `~/Applications` after quitting the running copy (`osascript -e 'tell application id "com.kk7fyc.RadioMonitor" to quit'`, which also flushes settings).
 
 ## Order of work proposed for Phase 5
 
@@ -43,7 +43,7 @@ Open questions for the owner:
 
 The repo is public. Check every screenshot and frame for: the owner's call sign and other stations' call signs in audio or on screen (the owner decides about their own), the username in window titles or paths, other menu-bar icons and notifications, Wi-Fi name, the email address, the Apple team ID. Never commit recordings (`Fixtures/raw/` is ignored).
 
-Also for the owner: the bundle ID `com.chris.RadioMonitor` carries a first name and is public. Changing it later resets the saved settings and the microphone permission, so decide before the first release.
+Bundle ID: changed to `com.kk7fyc.RadioMonitor` before the first release (owner, 2026-12-12). The owner's settings were copied over from the old `com.chris.RadioMonitor` domain; the microphone permission had to be granted again.
 
 ## Open owner decisions
 
