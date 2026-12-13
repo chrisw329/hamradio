@@ -4,7 +4,10 @@ Start the next session here. The full Phase 5 list lives in `docs/superpowers/pl
 
 ## Where things stand
 
-- `main` holds everything (523b698): filter core, live engine, noise reduction, the menu-bar app and the shortcut-clash check. The feature branch is merged; the local `feat/core` is deleted, `origin/feat/core` still exists.
+- `main` holds everything (523b698): filter core, live engine, noise reduction, the menu-bar app and the shortcut-clash check. The feature branch is merged; the local `feat/core` is deleted and so is `origin/feat/core` (only `main` is on GitHub, checked 2026-12-12).
+- Phase 5 progress on the local branch `feat/phase-5` (not pushed): app icon; real screenshots in `docs/screenshots/`; the demo video, approved by the owner (method in `docs/demo-plan.md`; the file itself stays out of git because it holds recorded audio); bundle ID `com.kk7fyc.RadioMonitor`; licence headers on every source file; a README for visitors; FFTW credited in About.
+- Repo checks done 2026-12-12: `LICENSE` already holds the full GPL-3.0 text, so no separate `COPYING`. The whole history was scanned: no email, home-folder paths, team ID, secrets or recordings; the only other call signs are the WDSP authors' credits in `Vendor/`. Commits use the GitHub noreply address.
+- Still to do for the release: `docs/screenshots/settings-about.png` predates the FFTW credit and should be retaken; the release zip must be built from the pushed commit that the release tag points at.
 - Tests: package 8 NNR + 64 engine + 43 DSP, app 109, all passing on `main`.
 - The owner's Release build runs from `~/Applications/RadioMonitor.app` (moving it to `/Applications` is a Phase 5 item). The old `~/bin/radio-monitor` launchd job is stopped and disabled; remove it only with the owner's go-ahead.
 - Run-through results: `docs/engine-test-results.md`, "Phase 4 checks". Not yet checked by hand: open at login, dark mode (fixed in code, renders look right), the VoiceOver title, switching the Mac's sound output (including the Digirig becoming the Mac's output), and the new shortcut refusals (⌥E refused, ⌘Space "macOS already uses").
