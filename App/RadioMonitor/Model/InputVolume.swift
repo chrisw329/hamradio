@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import RadioEngine
 
 /// Reads and sets a device's macOS input volume. The app passes the engine's

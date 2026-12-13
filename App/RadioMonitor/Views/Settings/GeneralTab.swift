@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import SwiftUI
 
 /// Open at login, start-on-launch and the bypass shortcut. The first two are off by default, so

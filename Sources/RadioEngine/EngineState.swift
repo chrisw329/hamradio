@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 public enum EngineState: Equatable, Sendable {
     case off, starting, running, waitingForInput
     case reconnecting(attempt: Int)

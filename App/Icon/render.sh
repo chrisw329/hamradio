@@ -1,4 +1,6 @@
 #!/bin/sh
+# Copyright (C) 2026 the Radio Monitor authors.
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Renders AppIcon.svg into the app's asset catalog. Needs rsvg-convert (brew install librsvg).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)

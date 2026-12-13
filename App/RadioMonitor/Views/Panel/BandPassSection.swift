@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import SwiftUI
 
 /// "Band-pass" with its range as text and a two-knob slider from 100 Hz to 4 kHz.

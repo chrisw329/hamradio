@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import RadioEngine
 
 /// The audio devices the pickers offer. The app passes the engine's `CoreAudioDeviceCatalog`;

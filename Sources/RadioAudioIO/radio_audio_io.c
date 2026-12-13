@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 the Radio Monitor authors.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 #include "radio_audio_io.h"
 
 /* The generated module map for RadioDSP names its umbrella header "RadioDSP.h";

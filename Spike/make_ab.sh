@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Copyright (C) 2026 the Radio Monitor authors.
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Task 4 Step 1: run each voice fixture through NNR and build A/B listening files.
 # For every fixture, model (0 Standard, 1 Premium) and mask floor (-15, -25, -40 dB):
 #   Spike/out/<fixture>.m<model>.f<floor>.wav     filtered audio
