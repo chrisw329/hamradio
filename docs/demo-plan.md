@@ -26,3 +26,19 @@ Where it goes (owner, 2026-12-12): Facebook and TikTok first, maybe YouTube late
 - Steps 3 and 4 must be the same stretch of signal, so the comparison is fair: hold Compare in the panel, or record raw input once and play it through both settings.
 - Other stations' call signs must not be heard or shown. The owner's own call sign, KK7FYC, may appear (owner, 2026-12-12).
 - Recordings never go into git (`Fixtures/raw/` is ignored).
+
+## How the first video was made (v2, approved 2026-12-12)
+
+The first draft, from a weak POTA signal, did not work: the voice was barely above the noise, so noise reduction took some of the voice too, and the "on" part also played 7–13 dB quieter. The owner judged it a poor example.
+
+The approved v2 is 34 s and does only steps 3 and 4, as one same-stretch comparison:
+
+1. Record 20 minutes of a net, raw, from the Digirig (`sox`, 48 kHz, 24-bit).
+2. Run the whole recording through `radiodsp-cli` twice: `--profile voice --nr off`, and `--profile voice --nr standard --strength 38`. Trim 2456 samples off the start of the NR version (its latency).
+3. Transcribe both with `whisper-cli` (large-v3-turbo, with `-mc 0` and Silero voice detection, which stop the repeated-line loops). Use the transcript to find stretches with no call signs or names, then check the chosen stretch again with large-v3.
+4. Play the chosen 17 s with NR off, 0.7 s of silence, then the same 17 s with NR on. Match each half to −16 LUFS, then limit at −1 dBFS.
+5. Video: the panel and icon footage from an earlier take, cut so the NR switch flips in the gap. The panel's small In/Out meters come from that take, not from the net.
+
+Whisper understood the two versions about equally well. It is no judge of how pleasant the audio is to listen to; only the owner's listening decides that.
+
+Signals that make a good demo: speech that can be followed without the filter but with plenty of hiss. In the net recording, the voice stood 10–16 dB above the noise; the weak POTA signal stood only 1–1.5 dB above it.
