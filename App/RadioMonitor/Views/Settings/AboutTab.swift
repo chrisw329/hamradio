@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import SwiftUI
 
 /// Name, version and credits.
@@ -8,6 +11,7 @@ struct AboutTab: View {
                 Text("Radio Monitor").font(.system(size: 17, weight: .bold))
                 Text("Version \(Self.version)").foregroundStyle(.secondary)
                 Text("Neural noise reduction from WDSP by Warren Pratt, NR0V (GPL-2.0-or-later), with the macOS port from AetherSDR.")
+                Text("Fast Fourier transforms from FFTW by Matteo Frigo and Steven G. Johnson (GPL-2.0-or-later).")
                 Text("Radio Monitor is free software under the GNU General Public License v3 or later.")
             }
             .fixedSize(horizontal: false, vertical: true)

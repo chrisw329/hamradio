@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import SwiftUI
 
 /// The noise-reduction switch and strength. Voice only: in CW, AM and Raw it is shown as

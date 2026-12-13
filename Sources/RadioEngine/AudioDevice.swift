@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 public struct AudioDevice: Equatable, Sendable {
     public let id: UInt32            // AudioDeviceID, valid for this session only
     public let uid: String

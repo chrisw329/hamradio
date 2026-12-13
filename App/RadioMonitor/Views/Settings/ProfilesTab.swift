@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import SwiftUI
 
 /// The profile list and its actions. Built-ins can be changed (in the panel) and reset, not

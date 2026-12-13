@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import Carbon.HIToolbox
 
 /// The global bypass shortcut's registration. The real implementation uses Carbon hot keys,

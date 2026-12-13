@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Radio Monitor app icon, from docs/design/AppIcon.dc.html (approved 2026-12-11).
+     The design's 92-unit tile is scaled to the macOS icon grid (824 of 1024 px).
+     Render the asset catalog with App/Icon/render.sh. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 100 100">
+  <g transform="translate(6.2348 6.2348) scale(0.87530)">
+    <rect x="4" y="4" width="92" height="92" rx="21" fill="#0B3A66"/>
+    <rect x="4.5" y="4.5" width="91" height="91" rx="20.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.12"/>
+    <g fill="none" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round">
+      <path d="M50 44 V70"/>
+      <path d="M38 30 Q31 41 38 52 M62 30 Q69 41 62 52"/>
+      <path d="M28 21 Q16 41 28 61 M72 21 Q84 41 72 61"/>
+      <path d="M24 80 Q31 73 38 80 T52 80 T66 80 T80 80" stroke="#7FC4FF" stroke-width="3.5"/>
+    </g>
+    <circle cx="50" cy="41" r="5" fill="#FFFFFF"/>
+  </g>
+</svg>

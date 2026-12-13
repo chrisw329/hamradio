@@ -1,6 +1,6 @@
 /* RadioNNR: WDSP's neural noise reduction (NNR) as an rdsp_nr_engine.
  *
- * Copyright (C) 2026 the RadioCore authors.
+ * Copyright (C) 2026 the Radio Monitor authors.
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * This program is free software: you can redistribute it and/or modify it

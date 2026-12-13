@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 the Radio Monitor authors.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 /* nnr-spike: WAV in -> WAV out through WDSP NNR (throwaway spike). */
 #include <stdio.h>
 #include <stdlib.h>

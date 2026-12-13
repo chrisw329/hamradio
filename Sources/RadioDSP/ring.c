@@ -1,3 +1,6 @@
+/* Copyright (C) 2026 the Radio Monitor authors.
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 #include "radiodsp.h"
 
 #include <stdatomic.h>

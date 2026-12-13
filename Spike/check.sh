@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (C) 2026 the Radio Monitor authors.
+# SPDX-License-Identifier: GPL-3.0-or-later
 # Sanity checks for nnr-spike. Run from repo root: bash Spike/check.sh
 cd "$(dirname "$0")/.." || exit 1
 BIN=Spike/build/nnr-spike

@@ -1,3 +1,6 @@
+// Copyright (C) 2026 the Radio Monitor authors.
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 import RadioEngine
 
 // The Settings window's words and rules (Settings.dc.html).
