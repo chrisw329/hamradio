@@ -15,7 +15,7 @@ It was built for a Xiegu G90 with a Digirig, but it should work with any radio t
 - **Filters:** band-pass, a notch, a crash limiter for static crashes, and neural noise reduction with a strength control.
 - **Hold to compare:** hold the button in the panel to hear the unfiltered audio, let go to hear the filters again.
 - **Bypass shortcut:** ⌃⌥⌘F turns the filters off and on from any app. You can choose another shortcut in Settings.
-- **Receive only.** The app never transmits and never plays audio into the radio: the radio's sound interface is never offered as an output.
+- **Receive only.** The app never transmits, and the radio's sound interface is never offered as an output, because its outputs carry the radio's transmit audio.
 
 Noise reduction is WDSP's NNR, a small neural network trained on off-air HF noise. It is meant for voice: it treats a steady carrier as noise, so it is off in the CW, AM and Raw profiles. It works best with the radio's AGC set well above the noise floor. Standard uses about 22% of one core on an M4 Mac mini; Premium (experimental) about 35%.
 
